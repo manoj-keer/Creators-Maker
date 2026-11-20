@@ -253,7 +253,7 @@ export const metaOAuthService = {
     const profileUrl = new URL(
       `https://graph.facebook.com/${meta.graphApiVersion}/${encodeURIComponent(instagramAccountId)}`
     );
-    profileUrl.searchParams.set('fields', 'id,username,account_type,name');
+    profileUrl.searchParams.set('fields', 'id,username,name');
     profileUrl.searchParams.set('appsecret_proof', appSecretProof);
 
     const profileRes = await fetch(profileUrl.toString(), {
@@ -277,15 +277,6 @@ export const metaOAuthService = {
       );
     }
 
-    const accountType = (profileData.account_type || '').toUpperCase();
-    if (
-      accountType &&
-      !['CREATOR', 'MEDIA_CREATOR', 'BUSINESS'].includes(accountType)
-    ) {
-      throw new Error(
-        'The configured Instagram account is not a supported Professional Creator or Business account.'
-      );
-    }
 
     const handle = profileData.username ? `@${profileData.username}` : profileData.id;
     const encryptedToken = encryptTokenAtRest(accessToken);
