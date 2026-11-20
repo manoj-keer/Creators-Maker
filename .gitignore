@@ -6,31 +6,28 @@ dist/
 build/
 .vite/
 
-# Environment & Secrets (NEVER commit)
+# Environment & Secrets
 .env
-.env.local
-.env.*.local
-.env.production
 .env.*
 !.env.example
 
-# Local development runtime storage & uploads
+# Runtime storage
 .data/
 uploads_dev/
 
-# IDE & OS files
+# IDE & OS
 .vscode/*
 !.vscode/extensions.json
 .DS_Store
 Thumbs.db
 
-# Logs & Diagnostics
+# Logs
 *.log
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
-# Archives & Temporary Artifacts
+# Archives
 *.zip
 *.tar.gz
 .aistudio/
