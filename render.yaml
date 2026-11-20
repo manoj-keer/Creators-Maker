@@ -1,0 +1,86 @@
+# Render Blueprint for Creator's Maker (CM Studio) Backend API + Background Scheduler
+# Documentation: https://docs.render.com/blueprint-spec
+
+services:
+  - type: web
+    name: creators-maker-api
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci || npm install
+    startCommand: npm start
+    healthCheckPath: /api/ready
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RUN_MODE
+        value: all
+      - key: ENABLE_PUBLISHING_SCHEDULER
+        value: "true"
+      - key: SCHEDULER_INTERVAL_MS
+        value: "5000"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: META_GRAPH_API_VERSION
+        value: v21.0
+      - key: APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_REDIRECT_URI
+        sync: false
+      - key: META_FACEBOOK_CONFIG_ID
+        sync: false
+      - key: META_INSTAGRAM_CONFIG_ID
+        sync: false
+
+  # Optional: When horizontally scaling the Web API to > 1 replica, set RUN_MODE=web on
+  # creators-maker-api above and uncomment this dedicated single-instance Background Worker:
+  #
+  # - type: worker
+  #   name: creators-maker-scheduler
+  #   runtime: node
+  #   plan: starter
+  #   region: oregon
+  #   buildCommand: npm ci || npm install
+  #   startCommand: npm start
+  #   envVars:
+  #     - key: NODE_ENV
+  #       value: production
+  #     - key: RUN_MODE
+  #       value: worker
+  #     - key: ENABLE_PUBLISHING_SCHEDULER
+  #       value: "true"
+  #     - key: SCHEDULER_INTERVAL_MS
+  #       value: "5000"
+  #     - key: DATABASE_URL
+  #       sync: false
+  #     - key: SESSION_SECRET
+  #       sync: false
+  #     - key: TOKEN_ENCRYPTION_KEY
+  #       sync: false
+  #     - key: META_APP_ID
+  #       sync: false
+  #     - key: META_APP_SECRET
+  #       sync: false
+  #     - key: META_GRAPH_API_VERSION
+  #       value: v21.0

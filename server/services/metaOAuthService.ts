@@ -1,0 +1,649 @@
+import { getConfig, redactSensitiveText } from '../config/env.ts';
+import {
+  dbRepository,
+  type DiscoveredFacebookPage,
+  type PlatformId,
+  type PublicConnectedAccountDTO,
+  toPublicSocialAccountDTO,
+} from '../db/repository.ts';
+import {
+  encryptTokenAtRest,
+  generateSecureRandomToken,
+} from './cryptoService.ts';
+
+const FACEBOOK_PAGE_SCOPES = [
+  'pages_show_list',
+  'pages_read_engagement',
+  'pages_manage_posts',
+  'business_management',
+];
+
+const INSTAGRAM_CREATOR_SCOPES = [
+  'instagram_basic',
+  'instagram_content_publish',
+  'pages_show_list',
+  'pages_read_engagement',
+  'business_management',
+];
+
+const REQUIRED_FACEBOOK_PUBLISHING_SCOPES = [
+  'pages_show_list',
+  'pages_manage_posts',
+];
+
+const REQUIRED_INSTAGRAM_PUBLISHING_SCOPES = [
+  'instagram_basic',
+  'instagram_content_publish',
+];
+
+const META_GRAPH_TIMEOUT_MS = 15000;
+
+export type MetaAuthMode =
+  | 'facebook_login_for_business'
+  | 'classic_facebook_login';
+
+export interface OAuthInitiationResult {
+  configured: boolean;
+  authorizationUrl?: string;
+  state?: string;
+  requiredScopes: string[];
+  redirectUri: string;
+  graphApiVersion: string;
+  authMode: MetaAuthMode;
+  usesConfigId: boolean;
+  message?: string;
+}
+
+export interface OAuthCallbackOutcome {
+  success: boolean;
+  platform?: PlatformId;
+  workspaceId?: string;
+  status?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export const metaOAuthService = {
+  getMetaIntegrationConfigStatus() {
+    const { meta } = getConfig();
+    return {
+      isConfigured: meta.isConfigured,
+      graphApiVersion: meta.graphApiVersion,
+      redirectUri: meta.redirectUri,
+      facebookScopes: FACEBOOK_PAGE_SCOPES,
+      instagramScopes: INSTAGRAM_CREATOR_SCOPES,
+      hasFacebookConfigId: Boolean(meta.facebookConfigId),
+      hasInstagramConfigId: Boolean(meta.instagramConfigId),
+      facebookAuthMode: (meta.facebookConfigId
+        ? 'facebook_login_for_business'
+        : 'classic_facebook_login') as MetaAuthMode,
+      instagramAuthMode: (meta.instagramConfigId
+        ? 'facebook_login_for_business'
+        : 'classic_facebook_login') as MetaAuthMode,
+    };
+  },
+
+  /**
+   * Initiates official Meta OAuth flow and persists a one-time state record with 10-minute expiry.
+   */
+  async initiateOAuth(params: {
+    workspaceId: string;
+    userId: string;
+    platform: PlatformId;
+  }): Promise<OAuthInitiationResult> {
+    const { meta } = getConfig();
+    const scopes =
+      params.platform === 'instagram'
+        ? INSTAGRAM_CREATOR_SCOPES
+        : FACEBOOK_PAGE_SCOPES;
+    const configId =
+      params.platform === 'instagram'
+        ? meta.instagramConfigId
+        : meta.facebookConfigId;
+    const usesConfigId = Boolean(configId);
+    const authMode: MetaAuthMode = usesConfigId
+      ? 'facebook_login_for_business'
+      : 'classic_facebook_login';
+
+    const stateToken = generateSecureRandomToken(24);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+    await dbRepository.createOAuthState({
+      stateToken,
+      workspaceId: params.workspaceId,
+      userId: params.userId,
+      platform: params.platform,
+      redirectUri: meta.redirectUri,
+      consumed: false,
+      expiresAt,
+      createdAt: new Date().toISOString(),
+    });
+
+    if (!meta.isConfigured) {
+      return {
+        configured: false,
+        state: stateToken,
+        requiredScopes: scopes,
+        redirectUri: meta.redirectUri,
+        graphApiVersion: meta.graphApiVersion,
+        authMode,
+        usesConfigId,
+        message:
+          'Meta OAuth credentials (META_APP_ID and META_APP_SECRET) are not configured on the server. Add them to your environment secrets to launch the live Meta authorization dialog.',
+      };
+    }
+
+    const query = new URLSearchParams({
+      client_id: meta.appId,
+      redirect_uri: meta.redirectUri,
+      state: stateToken,
+      response_type: 'code',
+    });
+
+    if (usesConfigId) {
+      // Facebook Login for Business uses a Dashboard Configuration ID (config_id)
+      // and requires omitting the `scope` parameter so Meta applies the config's permissions.
+      query.set('config_id', configId);
+      query.set('override_default_response_type', 'true');
+    } else {
+      query.set('scope', scopes.join(','));
+    }
+
+    const authorizationUrl = `https://www.facebook.com/${meta.graphApiVersion}/dialog/oauth?${query.toString()}`;
+
+    return {
+      configured: true,
+      authorizationUrl,
+      state: stateToken,
+      requiredScopes: scopes,
+      redirectUri: meta.redirectUri,
+      graphApiVersion: meta.graphApiVersion,
+      authMode,
+      usesConfigId,
+    };
+  },
+
+  /**
+   * Validates callback parameters, consumes one-time state, exchanges code on backend,
+   * discovers Facebook Pages & Instagram Creator accounts, and encrypts tokens at rest.
+   */
+  async handleCallback(query: {
+    code?: string;
+    state?: string;
+    error?: string;
+    error_reason?: string;
+    error_description?: string;
+  }): Promise<OAuthCallbackOutcome> {
+    if (!query.state || typeof query.state !== 'string') {
+      return {
+        success: false,
+        errorCode: 'MISSING_STATE',
+        errorMessage:
+          'Missing OAuth state parameter. Callback rejected to prevent CSRF.',
+      };
+    }
+
+    const stateRecord = await dbRepository.validateAndConsumeOAuthState(
+      query.state
+    );
+    if (!stateRecord) {
+      return {
+        success: false,
+        errorCode: 'INVALID_OR_EXPIRED_STATE',
+        errorMessage:
+          'Invalid, expired, or already-used OAuth state token. Please initiate connection again.',
+      };
+    }
+
+    const { workspaceId, platform } = stateRecord;
+
+    // Handle user-denied permissions or provider error
+    if (query.error) {
+      const deniedMsg =
+        query.error_reason === 'user_denied'
+          ? 'Authorization was cancelled or required permissions were declined in the Meta dialog.'
+          : query.error_description || `Meta OAuth error: ${query.error}`;
+
+      await dbRepository.upsertSocialAccount(workspaceId, platform, {
+        status: 'error',
+        lastErrorMessage: deniedMsg,
+      });
+
+      await dbRepository.appendActivity(
+        workspaceId,
+        `${platform === 'instagram' ? 'Instagram' : 'Facebook'} OAuth cancelled`,
+        deniedMsg,
+        'oauth_error'
+      );
+
+      await dbRepository.createNotification({
+        workspaceId,
+        category: 'account_connection',
+        severity: 'warning',
+        title: `${
+          platform === 'instagram' ? 'Instagram' : 'Facebook'
+        } connection incomplete`,
+        message: deniedMsg,
+        platform,
+      });
+
+      return {
+        success: false,
+        platform,
+        workspaceId,
+        errorCode: 'PERMISSION_DENIED',
+        errorMessage: deniedMsg,
+      };
+    }
+
+    if (!query.code || typeof query.code !== 'string') {
+      return {
+        success: false,
+        platform,
+        workspaceId,
+        errorCode: 'MISSING_CODE',
+        errorMessage: 'Missing authorization code in Meta OAuth callback.',
+      };
+    }
+
+    const { meta } = getConfig();
+    if (!meta.isConfigured) {
+      return {
+        success: false,
+        platform,
+        workspaceId,
+        errorCode: 'META_NOT_CONFIGURED',
+        errorMessage:
+          'Server is missing META_APP_ID or META_APP_SECRET environment variables.',
+      };
+    }
+
+    try {
+      // 1. Exchange short-lived authorization code for user access token
+      const tokenParams = new URLSearchParams({
+        client_id: meta.appId,
+        client_secret: meta.appSecret,
+        redirect_uri: stateRecord.redirectUri,
+        code: query.code,
+      });
+
+      const tokenRes = await fetch(
+        `https://graph.facebook.com/${meta.graphApiVersion}/oauth/access_token?${tokenParams.toString()}`,
+        { signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS) }
+      );
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.text();
+        console.error(
+          'Meta token exchange error:',
+          redactSensitiveText(errBody.slice(0, 250))
+        );
+        throw new Error(
+          'Failed to exchange authorization code with Meta Graph API.'
+        );
+      }
+
+      const tokenData = (await tokenRes.json()) as {
+        access_token: string;
+        expires_in?: number;
+      };
+
+      // 2. Exchange for long-lived user access token (~60 days)
+      let userAccessToken = tokenData.access_token;
+      let expiresInSeconds = tokenData.expires_in || 5184000;
+
+      const longLivedParams = new URLSearchParams({
+        grant_type: 'fb_exchange_token',
+        client_id: meta.appId,
+        client_secret: meta.appSecret,
+        fb_exchange_token: tokenData.access_token,
+      });
+
+      const longRes = await fetch(
+        `https://graph.facebook.com/${meta.graphApiVersion}/oauth/access_token?${longLivedParams.toString()}`,
+        { signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS) }
+      );
+      if (longRes.ok) {
+        const longData = (await longRes.json()) as {
+          access_token?: string;
+          expires_in?: number;
+        };
+        if (longData.access_token) {
+          userAccessToken = longData.access_token;
+        }
+        if (longData.expires_in) {
+          expiresInSeconds = longData.expires_in;
+        }
+      }
+
+      const tokenExpiresAt = new Date(
+        Date.now() + expiresInSeconds * 1000
+      ).toISOString();
+      const encryptedUserToken = encryptTokenAtRest(userAccessToken);
+
+      // 3. Inspect granted permissions (/me/permissions)
+      const permRes = await fetch(
+        `https://graph.facebook.com/${meta.graphApiVersion}/me/permissions?access_token=${encodeURIComponent(
+          userAccessToken
+        )}`,
+        { signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS) }
+      );
+      const grantedScopes: string[] = [];
+      if (permRes.ok) {
+        const permJson = (await permRes.json()) as {
+          data?: Array<{ permission: string; status: string }>;
+        };
+        for (const p of permJson.data || []) {
+          if (p.status === 'granted') {
+            grantedScopes.push(p.permission);
+          }
+        }
+      }
+
+      if (grantedScopes.length > 0) {
+        const requiredScopes =
+          platform === 'instagram'
+            ? REQUIRED_INSTAGRAM_PUBLISHING_SCOPES
+            : REQUIRED_FACEBOOK_PUBLISHING_SCOPES;
+        const missingScopes = requiredScopes.filter(
+          (scope) => !grantedScopes.includes(scope)
+        );
+        if (missingScopes.length > 0) {
+          const scopeMsg = `Missing required Meta publishing permission(s): ${missingScopes.join(
+            ', '
+          )}. Reconnect and approve all requested permissions in the Meta authorization dialog.`;
+          await dbRepository.upsertSocialAccount(workspaceId, platform, {
+            status: 'error',
+            grantedScopes,
+            lastErrorMessage: scopeMsg,
+          });
+          await dbRepository.appendActivity(
+            workspaceId,
+            `${platform === 'instagram' ? 'Instagram' : 'Facebook'} OAuth missing permissions`,
+            `Missing: ${missingScopes.join(', ')}`,
+            'oauth_error'
+          );
+          return {
+            success: false,
+            platform,
+            workspaceId,
+            errorCode: 'MISSING_REQUIRED_SCOPES',
+            errorMessage: scopeMsg,
+          };
+        }
+      }
+
+      // 4. Discover authorized Facebook Pages and linked Instagram professional accounts
+      const pagesUrl = `https://graph.facebook.com/${meta.graphApiVersion}/me/accounts?fields=id,name,category,access_token,instagram_business_account{id,username,name,account_type}&access_token=${encodeURIComponent(
+        userAccessToken
+      )}`;
+      const pagesRes = await fetch(pagesUrl, {
+        signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
+      });
+      if (!pagesRes.ok) {
+        throw new Error(
+          'Failed to fetch authorized Facebook Pages from Meta Graph API.'
+        );
+      }
+
+      const pagesJson = (await pagesRes.json()) as {
+        data?: Array<{
+          id: string;
+          name: string;
+          category?: string;
+          access_token?: string;
+          instagram_business_account?: {
+            id: string;
+            username?: string;
+            name?: string;
+            account_type?: string;
+          };
+        }>;
+      };
+
+      const rawPages = pagesJson.data || [];
+      if (rawPages.length === 0) {
+        const noPageMsg =
+          'No authorized Facebook Pages were found on this Meta account. Ensure you selected at least one Facebook Page during the Meta OAuth permission prompt.';
+        await dbRepository.upsertSocialAccount(workspaceId, platform, {
+          status: 'error',
+          grantedScopes,
+          lastErrorMessage: noPageMsg,
+        });
+        return {
+          success: false,
+          platform,
+          workspaceId,
+          errorCode: 'NO_AUTHORIZED_PAGES',
+          errorMessage: noPageMsg,
+        };
+      }
+
+      const discoveredPages: DiscoveredFacebookPage[] = rawPages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        encryptedPageToken: p.access_token
+          ? encryptTokenAtRest(p.access_token)
+          : '',
+        instagramBusinessAccountId: p.instagram_business_account?.id,
+      }));
+
+      const nowIso = new Date().toISOString();
+
+      if (platform === 'facebook') {
+        if (discoveredPages.length === 1) {
+          const single = discoveredPages[0];
+          if (!single.encryptedPageToken) {
+            const missingPageTokenMsg = `Meta did not return a Page access token for "${single.name}". Ensure you have full publishing permissions on this Page and approved pages_manage_posts during OAuth.`;
+            await dbRepository.upsertSocialAccount(workspaceId, 'facebook', {
+              status: 'error',
+              availablePages: discoveredPages,
+              grantedScopes,
+              lastErrorMessage: missingPageTokenMsg,
+            });
+            return {
+              success: false,
+              platform: 'facebook',
+              workspaceId,
+              errorCode: 'MISSING_PAGE_ACCESS_TOKEN',
+              errorMessage: missingPageTokenMsg,
+            };
+          }
+          await dbRepository.upsertSocialAccount(workspaceId, 'facebook', {
+            status: 'connected',
+            platformAccountId: single.id,
+            accountName: single.name,
+            accountHandle: `Page ID: ${single.id}`,
+            accountType: single.category || 'Facebook Page',
+            selectedFacebookPageId: single.id,
+            selectedFacebookPageName: single.name,
+            availablePages: discoveredPages,
+            grantedScopes,
+            encryptedUserAccessToken: encryptedUserToken,
+            encryptedPageAccessToken: single.encryptedPageToken,
+            tokenExpiresAt,
+            connectedAt: nowIso,
+            disconnectedAt: null,
+            lastErrorMessage: null,
+          });
+          await dbRepository.appendActivity(
+            workspaceId,
+            'Connected Facebook Page',
+            `${single.name} (${single.id})`,
+            'oauth_connected'
+          );
+          return {
+            success: true,
+            platform: 'facebook',
+            workspaceId,
+            status: 'connected',
+          };
+        } else {
+          // Multiple pages found: allow user to select which Page to connect
+          await dbRepository.upsertSocialAccount(workspaceId, 'facebook', {
+            status: 'pending_page_selection',
+            availablePages: discoveredPages,
+            grantedScopes,
+            encryptedUserAccessToken: encryptedUserToken,
+            tokenExpiresAt,
+            lastErrorMessage: null,
+          });
+          return {
+            success: true,
+            platform: 'facebook',
+            workspaceId,
+            status: 'pending_page_selection',
+          };
+        }
+      }
+
+      // Instagram Creator / Professional Account Discovery & Eligibility Verification
+      const pageWithIg = rawPages.find(
+        (p) => p.instagram_business_account && p.instagram_business_account.id
+      );
+
+      if (!pageWithIg || !pageWithIg.instagram_business_account) {
+        const igMissingMsg =
+          'No eligible Instagram Creator or Business account is linked to your authorized Facebook Page. Personal Instagram accounts are not supported by the Meta Content Publishing API.';
+        await dbRepository.upsertSocialAccount(workspaceId, 'instagram', {
+          status: 'error',
+          availablePages: discoveredPages,
+          grantedScopes,
+          lastErrorMessage: igMissingMsg,
+        });
+        return {
+          success: false,
+          platform: 'instagram',
+          workspaceId,
+          errorCode: 'INELIGIBLE_INSTAGRAM_ACCOUNT',
+          errorMessage: igMissingMsg,
+        };
+      }
+
+      const ig = pageWithIg.instagram_business_account;
+      const acctType = ig.account_type || 'CREATOR';
+      const handle = ig.username ? `@${ig.username}` : ig.id;
+
+      await dbRepository.upsertSocialAccount(workspaceId, 'instagram', {
+        status: 'connected',
+        platformAccountId: ig.id,
+        accountName: ig.name || handle,
+        accountHandle: handle,
+        accountType: `Instagram ${acctType}`,
+        selectedFacebookPageId: pageWithIg.id,
+        selectedFacebookPageName: pageWithIg.name,
+        availablePages: discoveredPages,
+        grantedScopes,
+        encryptedUserAccessToken: encryptedUserToken,
+        encryptedPageAccessToken: pageWithIg.access_token
+          ? encryptTokenAtRest(pageWithIg.access_token)
+          : encryptedUserToken,
+        tokenExpiresAt,
+        connectedAt: nowIso,
+        disconnectedAt: null,
+        lastErrorMessage: null,
+      });
+
+      await dbRepository.appendActivity(
+        workspaceId,
+        'Connected Instagram Creator Account',
+        `${handle} linked via ${pageWithIg.name}`,
+        'oauth_connected'
+      );
+
+      return {
+        success: true,
+        platform: 'instagram',
+        workspaceId,
+        status: 'connected',
+      };
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unexpected Meta OAuth callback failure.';
+      await dbRepository.upsertSocialAccount(workspaceId, platform, {
+        status: 'error',
+        lastErrorMessage: msg,
+      });
+      return {
+        success: false,
+        platform,
+        workspaceId,
+        errorCode: 'EXCHANGE_FAILED',
+        errorMessage: msg,
+      };
+    }
+  },
+
+  /**
+   * Selects a specific Facebook Page from the discovered authorized Pages list.
+   */
+  async selectFacebookPage(params: {
+    workspaceId: string;
+    pageId: string;
+  }): Promise<PublicConnectedAccountDTO> {
+    const accounts = await dbRepository.listSocialAccounts(params.workspaceId);
+    const fb = accounts.find((a) => a.platform === 'facebook');
+    if (!fb) {
+      throw new Error('No Facebook authorization session found.');
+    }
+
+    const match = (fb.availablePages || []).find((p) => p.id === params.pageId);
+    if (!match) {
+      throw new Error(
+        'Selected Page ID was not found in authorized Facebook Pages.'
+      );
+    }
+
+    if (!match.encryptedPageToken) {
+      throw new Error(
+        `Meta did not issue a Page access token for "${match.name}". Verify your Page role grants publishing access and reconnect Facebook.`
+      );
+    }
+
+    const updated = await dbRepository.upsertSocialAccount(
+      params.workspaceId,
+      'facebook',
+      {
+        status: 'connected',
+        platformAccountId: match.id,
+        accountName: match.name,
+        accountHandle: `Page ID: ${match.id}`,
+        accountType: match.category || 'Facebook Page',
+        selectedFacebookPageId: match.id,
+        selectedFacebookPageName: match.name,
+        encryptedPageAccessToken: match.encryptedPageToken,
+        connectedAt: new Date().toISOString(),
+        disconnectedAt: null,
+        lastErrorMessage: null,
+      }
+    );
+
+    await dbRepository.appendActivity(
+      params.workspaceId,
+      'Selected Facebook Page',
+      `${match.name} (${match.id})`,
+      'oauth_connected'
+    );
+
+    return toPublicSocialAccountDTO(updated);
+  },
+
+  async disconnectPlatform(params: {
+    workspaceId: string;
+    platform: PlatformId;
+  }): Promise<PublicConnectedAccountDTO> {
+    const updated = await dbRepository.disconnectSocialAccount(
+      params.workspaceId,
+      params.platform
+    );
+    await dbRepository.appendActivity(
+      params.workspaceId,
+      `Disconnected ${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} account`,
+      'Encrypted credentials cleared from storage',
+      'oauth_disconnected'
+    );
+    return toPublicSocialAccountDTO(updated);
+  },
+};

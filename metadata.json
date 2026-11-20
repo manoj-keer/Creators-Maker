@@ -1,0 +1,6 @@
+{
+  "name": "Creator's Maker (CM Studio)",
+  "description": "A distraction-free content publishing workspace where creators can prepare videos and publish them to Instagram and Facebook from one place.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
