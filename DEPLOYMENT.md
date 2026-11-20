@@ -79,6 +79,9 @@ This guide covers deploying the existing **Creator's Maker (CM Studio)** applica
    - `META_REDIRECT_URI=https://<your-render-service>.onrender.com/api/oauth/meta/callback`
    - `META_FACEBOOK_CONFIG_ID=<optional Login for Business config_id>`
    - `META_INSTAGRAM_CONFIG_ID=<optional Login for Business config_id>`
+   - `META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN=<SUAT generated for this Meta app; backend secret only>`
+   - `META_INSTAGRAM_ACCOUNT_ID=<numeric Instagram Professional account ID assigned to the system user>`
+   - `META_INSTAGRAM_OWNER_EMAIL=<email used by the one authorized CM Studio account>`
 
 Generate strong secrets with:
 ```bash
@@ -121,13 +124,18 @@ Before testing live Facebook Page & Instagram Creator OAuth:
    - **Enforce HTTPS**: Enabled
    - **Valid OAuth Redirect URIs**: Add **exact** match:
      `https://<your-render-service>.onrender.com/api/oauth/meta/callback`
-4. **Facebook Login for Business -> Configurations** (if using Business Login):
-   - Create a System User / User Access Token configuration including the exact scopes above, and copy the Configuration ID into Render's `META_FACEBOOK_CONFIG_ID` (and `META_INSTAGRAM_CONFIG_ID` if separate).
+4. **Facebook Login for Business / Instagram API with Unified Login**:
+   - Create the Instagram Unified Login configuration with `System-user access token (SUAT)` and the Instagram Professional account asset.
+   - Include `instagram_basic` and `instagram_content_publish` for publishing.
+   - Store the generated SUAT only in Render as `META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN`; never place it in Vercel variables, browser code, Git, or chat.
+   - Set `META_INSTAGRAM_ACCOUNT_ID` to the numeric Instagram Professional account ID assigned to that system user.
+   - Set `META_INSTAGRAM_OWNER_EMAIL` to the email used to sign in to the one CM Studio workspace allowed to use this single-account connection.
+   - The Instagram connection button uses the server-side SUAT path; Facebook continues to use its separate OAuth flow.
 5. **App Roles / Live Mode**:
    - In Development Mode, only App Admins, Developers, and Testers can authorize.
    - To allow external SaaS users, complete Meta App Review for `pages_manage_posts`, `pages_read_engagement`, `pages_show_list`, `instagram_basic`, `instagram_content_publish` and switch the app to Live Mode.
 6. **Instagram Eligibility**:
-   - The Instagram account must be a **Professional (Creator or Business)** account linked to a **Facebook Page** managed by the authorizing user.
+   - The Instagram account must be a **Professional (Creator or Business)** account and assigned as a business asset to the system user used to generate the SUAT.
 
 ---
 
@@ -147,9 +155,9 @@ Run these checks immediately after deploying:
 3. **Cloudinary Direct Upload**:
    - Upload an image and a > 10 MB MP4 video in Create Post or Media Library.
    - Verify the stored URL is `https://res.cloudinary.com/...` and persists across reload.
-4. **Meta OAuth Flow**:
-   - Open **Connected Platforms**, click **Connect Facebook** and **Connect Instagram**.
-   - Verify popup redirects to `facebook.com/v21.0/dialog/oauth`, returns to Render `/api/oauth/meta/callback` (HTTP `200`, no AI Studio bridge 403), closes cleanly, and updates status to **Connected** (or prompts Page Selection).
+4. **Meta Connection Flow**:
+   - Open **Connected Platforms** and click **Connect Instagram**. The backend validates the SUAT with Meta, checks the Instagram publishing scopes and account asset, and stores the token encrypted.
+   - Click **Connect Facebook** separately. Its existing popup OAuth flow should continue to use `facebook.com/v21.0/dialog/oauth`, return to Render `/api/oauth/meta/callback`, and update status to **Connected** (or prompt Page Selection).
 5. **Publish & Schedule**:
    - Publish an immediate test post to your test Page/Creator account and confirm permalink appears in Upload History.
    - Schedule a post 2 minutes in the future, close the browser tab, and verify the Render scheduler publishes it automatically.

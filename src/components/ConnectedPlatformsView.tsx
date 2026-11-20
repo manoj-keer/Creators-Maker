@@ -166,6 +166,34 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
     setFeedbackBanner(null);
 
     try {
+      // Instagram now uses the configured System User Access Token (SUAT).
+      // Facebook keeps its existing interactive OAuth flow below unchanged.
+      if (platform === 'instagram') {
+        const res = await apiFetch(
+          '/api/oauth/meta/instagram/system-user/connect',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({}),
+          }
+        );
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(
+            data.error || 'Failed to connect the configured Instagram account.'
+          );
+        }
+        await onRefreshOAuthStatus();
+        setLoadingPlatform(null);
+        setFeedbackBanner({
+          tone: 'success',
+          title: 'Instagram account connected',
+          message: `${data.account?.accountHandle || 'Instagram Professional account'} verified and securely stored on the server.`,
+        });
+        return;
+      }
+
       const res = await apiFetch('/api/oauth/meta/init', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

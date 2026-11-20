@@ -1212,6 +1212,29 @@ apiRouter.get(
   }
 );
 
+// Connect the single Instagram account configured with a backend-only SUAT.
+// This endpoint never accepts an access token from the browser.
+apiRouter.post(
+  '/oauth/meta/instagram/system-user/connect',
+  requireAuth,
+  oauthRateLimiter,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const account = await metaOAuthService.connectInstagramSystemUserAccount({
+        workspaceId: req.workspace!.id,
+        userEmail: req.user!.email,
+      });
+      return res.json({ success: true, account });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to connect the configured Instagram account.';
+      return res.status(400).json({ success: false, error: message });
+    }
+  }
+);
+
 apiRouter.post(
   '/oauth/meta/init',
   requireAuth,

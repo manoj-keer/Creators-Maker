@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { getConfig, redactSensitiveText } from '../config/env.ts';
 import {
   dbRepository,
@@ -16,6 +17,20 @@ const MAX_HASHTAGS = 30;
 const STALE_LOCK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const META_STANDARD_TIMEOUT_MS = 25000;
 const META_UPLOAD_TIMEOUT_MS = 60000;
+
+function addInstagramServerAuth(
+  params: URLSearchParams,
+  accessToken: string
+): void {
+  const { meta } = getConfig();
+  params.set('access_token', accessToken);
+  if (meta.appSecret) {
+    const proof = createHmac('sha256', meta.appSecret)
+      .update(accessToken)
+      .digest('hex');
+    params.set('appsecret_proof', proof);
+  }
+}
 
 export class PublishingError extends Error {
   public readonly errorCode: string;
@@ -212,7 +227,7 @@ const officialMetaGraphTransport: MetaGraphPublishingTransport = {
     if (caption.trim()) {
       params.set('caption', caption);
     }
-    params.set('access_token', accessToken);
+    addInstagramServerAuth(params, accessToken);
 
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -246,7 +261,7 @@ const officialMetaGraphTransport: MetaGraphPublishingTransport = {
       )}`
     );
     url.searchParams.set('fields', 'id,status_code,status');
-    url.searchParams.set('access_token', accessToken);
+    addInstagramServerAuth(url.searchParams, accessToken);
 
     const res = await fetch(url.toString(), {
       signal: AbortSignal.timeout(META_STANDARD_TIMEOUT_MS),
@@ -296,7 +311,7 @@ const officialMetaGraphTransport: MetaGraphPublishingTransport = {
 
     const params = new URLSearchParams();
     params.set('creation_id', containerId);
-    params.set('access_token', accessToken);
+    addInstagramServerAuth(params, accessToken);
 
     const res = await fetch(publishEndpoint, {
       method: 'POST',
@@ -325,7 +340,7 @@ const officialMetaGraphTransport: MetaGraphPublishingTransport = {
         )}`
       );
       permalinkUrl.searchParams.set('fields', 'id,permalink,shortcode');
-      permalinkUrl.searchParams.set('access_token', accessToken);
+      addInstagramServerAuth(permalinkUrl.searchParams, accessToken);
       const permRes = await fetch(permalinkUrl.toString(), {
         signal: AbortSignal.timeout(META_STANDARD_TIMEOUT_MS),
       });
@@ -352,7 +367,7 @@ const officialMetaGraphTransport: MetaGraphPublishingTransport = {
         )}/comments`;
         const commentParams = new URLSearchParams();
         commentParams.set('message', firstComment.trim());
-        commentParams.set('access_token', accessToken);
+        addInstagramServerAuth(commentParams, accessToken);
         const commentRes = await fetch(commentEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

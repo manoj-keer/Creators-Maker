@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { getConfig, redactSensitiveText } from '../config/env.ts';
 import {
   dbRepository,
@@ -74,6 +75,7 @@ export const metaOAuthService = {
       instagramScopes: INSTAGRAM_CREATOR_SCOPES,
       hasFacebookConfigId: Boolean(meta.facebookConfigId),
       hasInstagramConfigId: Boolean(meta.instagramConfigId),
+      hasInstagramSystemUserConfig: meta.hasInstagramSystemUserConfig,
       facebookAuthMode: (meta.facebookConfigId
         ? 'facebook_login_for_business'
         : 'classic_facebook_login') as MetaAuthMode,
@@ -161,6 +163,166 @@ export const metaOAuthService = {
       authMode,
       usesConfigId,
     };
+  },
+
+  /**
+   * Connect the one Instagram Professional account configured for this
+   * deployment with a Meta System User Access Token (SUAT). The token is read
+   * only from backend environment secrets and encrypted before persistence.
+   * This is intentionally separate from Facebook's existing OAuth flow.
+   */
+  async connectInstagramSystemUserAccount(params: {
+    workspaceId: string;
+    userEmail: string;
+  }): Promise<PublicConnectedAccountDTO> {
+    const { meta } = getConfig();
+    const accessToken = meta.instagramSystemUserAccessToken;
+    const instagramAccountId = meta.instagramAccountId;
+
+    if (
+      !meta.instagramSystemUserOwnerEmail ||
+      params.userEmail.trim().toLowerCase() !== meta.instagramSystemUserOwnerEmail
+    ) {
+      throw new Error(
+        'This Instagram system-user connection is restricted to the configured CM Studio account owner.'
+      );
+    }
+
+    if (!meta.isConfigured) {
+      throw new Error(
+        'Meta App credentials are not configured on the backend.'
+      );
+    }
+    if (!accessToken || !instagramAccountId) {
+      throw new Error(
+        'Instagram Unified Login is not configured on the backend. Add META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN and META_INSTAGRAM_ACCOUNT_ID to the backend environment.'
+      );
+    }
+    if (!/^\d{5,30}$/.test(instagramAccountId)) {
+      throw new Error(
+        'META_INSTAGRAM_ACCOUNT_ID must be a numeric Instagram account ID.'
+      );
+    }
+
+    const appSecretProof = createHmac('sha256', meta.appSecret)
+      .update(accessToken)
+      .digest('hex');
+
+    // Inspect the SUAT with the app's own access token. Unlike the legacy
+    // Facebook user-token flow, SUAT permissions are not validated through
+    // /me/permissions.
+    const debugUrl = new URL(
+      `https://graph.facebook.com/${meta.graphApiVersion}/debug_token`
+    );
+    debugUrl.searchParams.set('input_token', accessToken);
+    const appAccessToken = `${meta.appId}|${meta.appSecret}`;
+    const debugRes = await fetch(debugUrl.toString(), {
+      headers: { Authorization: `Bearer ${appAccessToken}` },
+      signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
+    });
+    const debugPayload = (await debugRes.json().catch(() => ({}))) as {
+      data?: {
+        is_valid?: boolean;
+        expires_at?: number;
+        scopes?: string[];
+      };
+      error?: { message?: string };
+    };
+    if (!debugRes.ok || !debugPayload.data) {
+      throw new Error(
+        'Meta could not validate the System User token. Confirm it was generated for this app and try again.'
+      );
+    }
+    if (debugPayload.data.is_valid === false) {
+      throw new Error('The configured Meta System User token is invalid or revoked.');
+    }
+    const grantedScopes = debugPayload.data.scopes || [];
+    const requiredScopes = [
+      'instagram_basic',
+      'instagram_content_publish',
+    ];
+    const missingScopes = requiredScopes.filter(
+      (scope) => !grantedScopes.includes(scope)
+    );
+    if (missingScopes.length > 0) {
+      throw new Error(
+        `The System User token is missing required Instagram permission(s): ${missingScopes.join(', ')}. Generate a new token with these permissions selected.`
+      );
+    }
+
+    const profileUrl = new URL(
+      `https://graph.facebook.com/${meta.graphApiVersion}/${encodeURIComponent(instagramAccountId)}`
+    );
+    profileUrl.searchParams.set('fields', 'id,username,account_type,name');
+    profileUrl.searchParams.set('appsecret_proof', appSecretProof);
+
+    const profileRes = await fetch(profileUrl.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
+    });
+    const profileData = (await profileRes.json().catch(() => ({}))) as {
+      id?: string;
+      username?: string;
+      name?: string;
+      account_type?: string;
+      error?: { message?: string; type?: string; code?: number };
+    };
+
+    if (!profileRes.ok || !profileData.id) {
+      const providerMessage = profileData.error?.message
+        ? redactSensitiveText(profileData.error.message)
+        : 'Meta could not verify the configured Instagram account.';
+      throw new Error(
+        `Instagram account verification failed. Check the SUAT asset assignment, account ID, and instagram_basic permission. ${providerMessage}`
+      );
+    }
+
+    const accountType = (profileData.account_type || '').toUpperCase();
+    if (
+      accountType &&
+      !['CREATOR', 'MEDIA_CREATOR', 'BUSINESS'].includes(accountType)
+    ) {
+      throw new Error(
+        'The configured Instagram account is not a supported Professional Creator or Business account.'
+      );
+    }
+
+    const handle = profileData.username ? `@${profileData.username}` : profileData.id;
+    const encryptedToken = encryptTokenAtRest(accessToken);
+    const nowIso = new Date().toISOString();
+    const updated = await dbRepository.upsertSocialAccount(
+      params.workspaceId,
+      'instagram',
+      {
+        status: 'connected',
+        platformAccountId: profileData.id,
+        accountName: profileData.name || handle,
+        accountHandle: handle,
+        accountType: `Instagram ${accountType || 'Professional'}`,
+        selectedFacebookPageId: null,
+        selectedFacebookPageName: null,
+        availablePages: [],
+        grantedScopes,
+        encryptedUserAccessToken: encryptedToken,
+        encryptedPageAccessToken: null,
+        tokenExpiresAt:
+          debugPayload.data.expires_at && debugPayload.data.expires_at > 0
+            ? new Date(debugPayload.data.expires_at * 1000).toISOString()
+            : null,
+        connectedAt: nowIso,
+        disconnectedAt: null,
+        lastErrorMessage: null,
+      }
+    );
+
+    await dbRepository.appendActivity(
+      params.workspaceId,
+      'Connected Instagram Professional Account',
+      `${handle} connected using the configured Meta System User token`,
+      'oauth_connected'
+    );
+
+    return toPublicSocialAccountDTO(updated);
   },
 
   /**

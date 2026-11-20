@@ -34,6 +34,10 @@ export interface AppConfig {
     redirectUri: string;
     facebookConfigId: string;
     instagramConfigId: string;
+    instagramSystemUserAccessToken: string;
+    instagramAccountId: string;
+    instagramSystemUserOwnerEmail: string;
+    hasInstagramSystemUserConfig: boolean;
     isConfigured: boolean;
   };
 }
@@ -157,6 +161,13 @@ export function getConfig(): AppConfig {
   const metaFacebookConfigId =
     getEnv('META_FACEBOOK_CONFIG_ID') || getEnv('META_LOGIN_CONFIG_ID');
   const metaInstagramConfigId = getEnv('META_INSTAGRAM_CONFIG_ID');
+  const metaInstagramSystemUserAccessToken = getEnv(
+    'META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN'
+  );
+  const metaInstagramAccountId = getEnv('META_INSTAGRAM_ACCOUNT_ID');
+  const metaInstagramSystemUserOwnerEmail = getEnv(
+    'META_INSTAGRAM_OWNER_EMAIL'
+  ).toLowerCase();
 
   return {
     port,
@@ -189,6 +200,14 @@ export function getConfig(): AppConfig {
       redirectUri: metaRedirectUri,
       facebookConfigId: metaFacebookConfigId,
       instagramConfigId: metaInstagramConfigId,
+      instagramSystemUserAccessToken: metaInstagramSystemUserAccessToken,
+      instagramAccountId: metaInstagramAccountId,
+      instagramSystemUserOwnerEmail: metaInstagramSystemUserOwnerEmail,
+      hasInstagramSystemUserConfig: Boolean(
+        metaInstagramSystemUserAccessToken &&
+          metaInstagramAccountId &&
+          metaInstagramSystemUserOwnerEmail
+      ),
       isConfigured: Boolean(metaAppId && metaAppSecret),
     },
   };

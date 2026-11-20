@@ -79,8 +79,9 @@ Base URL:
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | `GET` | `/api/oauth/meta/status` | Required | Returns Meta OAuth configuration status and public connected account DTOs (no tokens). |
-| `POST` | `/api/oauth/meta/init` | Required (CSRF) | Generates one-time OAuth state (10-min TTL) and returns official `facebook.com/v21.0/dialog/oauth` URL (`config_id` or `scope` mode). |
-| `GET` | `/api/oauth/meta/callback` | Public (OAuth State) | Validates & consumes state, exchanges code -> long-lived token, validates granted publishing scopes, discovers Pages & IG Creator accounts, encrypts tokens, and responds via exact-origin `postMessage` or frontend redirect. |
+| `POST` | `/api/oauth/meta/instagram/system-user/connect` | Required (CSRF) | Verifies the single Instagram Professional account using backend-only SUAT + account ID, checks token validity and publishing scopes, encrypts the token at rest, and connects the account. The browser never submits or receives the token. |
+| `POST` | `/api/oauth/meta/init` | Required (CSRF) | Generates one-time OAuth state (10-min TTL) and returns the official Facebook Login for Business dialog URL (`config_id` or legacy `scope` mode); used by Facebook connection. |
+| `GET` | `/api/oauth/meta/callback` | Public (OAuth State) | Validates & consumes Facebook OAuth state, exchanges code -> long-lived token, validates Page publishing scopes, discovers Pages, encrypts tokens, and responds via exact-origin `postMessage` or frontend redirect. |
 | `POST` | `/api/oauth/meta/pages/select` | Required (CSRF) | Binds a selected authorized Facebook Page (requiring a valid encrypted Page access token). |
 | `POST` | `/api/oauth/meta/disconnect` | Required (CSRF) | Disconnects platform and clears encrypted tokens in DB. |
 
