@@ -277,7 +277,6 @@ export const metaOAuthService = {
       );
     }
 
-
     const handle = profileData.username ? `@${profileData.username}` : profileData.id;
     const encryptedToken = encryptTokenAtRest(accessToken);
     const nowIso = new Date().toISOString();
@@ -289,7 +288,7 @@ export const metaOAuthService = {
         platformAccountId: profileData.id,
         accountName: profileData.name || handle,
         accountHandle: handle,
-        accountType: `Instagram ${accountType || 'Professional'}`,
+        accountType: `Instagram Professional'}`,
         selectedFacebookPageId: null,
         selectedFacebookPageName: null,
         availablePages: [],
