@@ -1,4 +1,8 @@
-import { getConfig, redactSensitiveText } from '../config/env.ts';
+import {
+  formatSanitizedMetaErrorDetail,
+  getConfig,
+  redactSensitiveText,
+} from '../config/env.ts';
 import {
   dbRepository,
   type ConnectedSocialAccountRecord,
@@ -171,6 +175,7 @@ export function classifyTokenHealth(params: {
   debug: DebugTokenData | null;
   debugHttpOk: boolean;
   debugErrorCode?: number;
+  debugErrorDetail?: string;
   configuredAppId: string;
   requiredScopes: string[];
   expiryThresholdDays: number;
@@ -180,11 +185,18 @@ export function classifyTokenHealth(params: {
     debug,
     debugHttpOk,
     debugErrorCode,
+    debugErrorDetail,
     configuredAppId,
     requiredScopes,
     expiryThresholdDays,
     nowMs,
   } = params;
+  // D1: sanitized Meta detail (subcode, trace ID, ...) when the debug call
+  // itself failed. Allowlisted fields only; never secrets.
+  const debugSuffix =
+    debugErrorDetail && debugErrorDetail !== 'no structured error detail'
+      ? ` Meta response: ${debugErrorDetail}`
+      : '';
 
   if (!debugHttpOk || !debug) {
     // Meta rejected the debug call itself. Code 190 here means the INPUT
@@ -192,8 +204,7 @@ export function classifyTokenHealth(params: {
     if (debugErrorCode === 190) {
       return {
         status: 'invalid_revoked',
-        detail:
-          'Meta reports this token is invalid (debug_token code 190). It was revoked, expired, or never issued for this app.',
+        detail: `Meta reports this token is invalid (debug_token code 190). It was revoked, expired, or never issued for this app.${debugSuffix ? ` ${debugSuffix}` : ''}`,
         requiresReconnect: true,
         refreshable: false,
         missingScopes: [],
@@ -203,8 +214,7 @@ export function classifyTokenHealth(params: {
     }
     return {
       status: 'unknown',
-      detail:
-        'Meta did not answer the token validation request conclusively. The stored token was left untouched.',
+      detail: `Meta did not answer the token validation request conclusively. The stored token was left untouched.${debugSuffix ? ` ${debugSuffix}` : ''}`,
       requiresReconnect: false,
       refreshable: false,
       missingScopes: [],
@@ -343,9 +353,12 @@ export function classifyPublishingAuthFailure(params: {
   };
 }
 
-async function debugToken(
-  inputToken: string
-): Promise<{ ok: boolean; data: DebugTokenData | null; errorCode: number }> {
+async function debugToken(inputToken: string): Promise<{
+  ok: boolean;
+  data: DebugTokenData | null;
+  errorCode: number;
+  errorDetail: string;
+}> {
   const { meta } = getConfig();
   const url = new URL(
     `https://graph.facebook.com/${meta.graphApiVersion}/debug_token`
@@ -358,20 +371,32 @@ async function debugToken(
     });
     const payload = (await res.json().catch(() => ({}))) as {
       data?: DebugTokenData;
-      error?: { code?: number; message?: string };
+      error?: {
+        code?: number;
+        message?: string;
+        error_subcode?: number;
+        type?: string;
+        error_user_title?: string;
+        error_user_msg?: string;
+      };
+      fbtrace_id?: string;
     };
+    const ok = res.ok && Boolean(payload.data);
     return {
-      ok: res.ok && Boolean(payload.data),
+      ok,
       data: payload.data || null,
       errorCode:
         typeof payload.error?.code === 'number' ? payload.error.code : 0,
+      // D1: compact sanitized detail for persistence in validation
+      // messages (empty when the call succeeded).
+      errorDetail: ok ? '' : formatSanitizedMetaErrorDetail(res.status, payload),
     };
   } catch (err) {
     console.error(
       '[token-lifecycle] debug_token request failed:',
       redactSensitiveText(err instanceof Error ? err.message : String(err))
     );
-    return { ok: false, data: null, errorCode: 0 };
+    return { ok: false, data: null, errorCode: 0, errorDetail: '' };
   }
 }
 
@@ -396,6 +421,53 @@ function decryptQuietly(
 // refresh work for the same account (and duplicate sweep ticks).
 const inFlightAccounts = new Set<string>();
 let sweepRunning = false;
+
+// D2: last sweep outcome, exposed via /api/health so operators can confirm
+// the lifecycle scheduler is actually running. In-memory only (resets on
+// boot, null until the first tick completes); contains counts only.
+export interface LastSweepSummaryForHealth {
+  at: string;
+  skipped: string | null;
+  checked: number;
+  refreshed: number;
+  failed: number;
+  reconnectRequiredCount: number;
+  error: string | null;
+}
+let lastSweepSummary: LastSweepSummaryForHealth | null = null;
+
+function recordSweepSummary(
+  summary: LifecycleSweepSummary,
+  error: string | null = null
+): void {
+  lastSweepSummary = {
+    at: summary.finishedAt,
+    skipped: summary.skipped ?? null,
+    checked: summary.checked,
+    refreshed: summary.refreshed,
+    failed: summary.failed,
+    reconnectRequiredCount: summary.reconnectRequired.length,
+    error,
+  };
+}
+
+/** Health-safe copy of the last sweep outcome (null before the first tick). */
+export function getLastSweepSummaryForHealth(): LastSweepSummaryForHealth | null {
+  return lastSweepSummary ? { ...lastSweepSummary } : null;
+}
+
+/** Records an unexpected sweep-tick failure for /api/health. */
+export function recordLifecycleSweepErrorForHealth(message: string): void {
+  lastSweepSummary = {
+    at: new Date().toISOString(),
+    skipped: null,
+    checked: 0,
+    refreshed: 0,
+    failed: 0,
+    reconnectRequiredCount: 0,
+    error: redactSensitiveText(message).slice(0, 200),
+  };
+}
 
 function inFlightKey(workspaceId: string, platform: PlatformId): string {
   return `${workspaceId}:${platform}`;
@@ -435,6 +507,7 @@ export const metaTokenLifecycleService = {
   __resetGuardsForTests(): void {
     inFlightAccounts.clear();
     sweepRunning = false;
+    lastSweepSummary = null;
   },
 
   /** Test hook: reports whether a sweep tick is currently running. */
@@ -571,6 +644,7 @@ export const metaTokenLifecycleService = {
       debug: dbg.data,
       debugHttpOk: dbg.ok,
       debugErrorCode: dbg.errorCode,
+      debugErrorDetail: dbg.errorDetail,
       configuredAppId: meta.appId,
       requiredScopes: requiredScopesFor(platform),
       expiryThresholdDays: tokenLifecycle.expiryThresholdDays,
@@ -997,6 +1071,7 @@ export const metaTokenLifecycleService = {
     if (sweepRunning) {
       summary.skipped = 'already_running';
       summary.finishedAt = new Date().toISOString();
+      recordSweepSummary(summary);
       return summary;
     }
     sweepRunning = true;
@@ -1006,6 +1081,7 @@ export const metaTokenLifecycleService = {
       if (!leaseOwner) {
         summary.skipped = 'lease_held_by_another_instance';
         summary.finishedAt = new Date().toISOString();
+        recordSweepSummary(summary);
         return summary;
       }
       const { tokenLifecycle } = getConfig();
@@ -1084,6 +1160,7 @@ export const metaTokenLifecycleService = {
       }
       sweepRunning = false;
       summary.finishedAt = new Date().toISOString();
+      recordSweepSummary(summary);
     }
     return summary;
   },
@@ -1233,10 +1310,11 @@ export function startTokenLifecycleScheduler(intervalMs?: number): void {
     void metaTokenLifecycleService
       .runLifecycleSweep()
       .catch((err: unknown) => {
-        console.error(
-          '[token-lifecycle] sweep tick error:',
-          redactSensitiveText(err instanceof Error ? err.message : String(err))
+        const message = redactSensitiveText(
+          err instanceof Error ? err.message : String(err)
         );
+        console.error('[token-lifecycle] sweep tick error:', message);
+        recordLifecycleSweepErrorForHealth(message);
       });
   };
   const bootTimer = setTimeout(() => {

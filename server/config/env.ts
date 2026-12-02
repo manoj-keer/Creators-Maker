@@ -349,6 +349,62 @@ export function validateProductionConfig(config: AppConfig = getConfig()): {
 }
 
 /**
+ * Formats a compact, sanitized one-line summary of a Meta Graph API error
+ * response for persistence in status/error fields and diagnostics.
+ *
+ * Only an explicit allowlist of scalar fields is ever included
+ * (HTTP status, code, subcode, type, message, user title/message, trace ID).
+ * Free-text fields pass through redactSensitiveText and are length-capped.
+ * Access tokens, app secrets, proofs, and any other payload properties can
+ * never appear in the output: unknown fields are ignored, not stringified.
+ */
+export function formatSanitizedMetaErrorDetail(
+  httpStatus: number,
+  payload: unknown
+): string {
+  const parts: string[] = [];
+  if (Number.isFinite(httpStatus) && httpStatus > 0) {
+    parts.push(`HTTP ${httpStatus}`);
+  }
+  const root =
+    typeof payload === 'object' && payload !== null
+      ? (payload as Record<string, unknown>)
+      : {};
+  const err =
+    typeof root.error === 'object' && root.error !== null
+      ? (root.error as Record<string, unknown>)
+      : {};
+  const num = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const str = (v: unknown, cap: number): string | null => {
+    if (typeof v !== 'string') return null;
+    const cleaned = redactSensitiveText(v).replace(/\s+/g, ' ').trim();
+    if (!cleaned) return null;
+    return cleaned.length > cap ? `${cleaned.slice(0, cap)}…` : cleaned;
+  };
+
+  const code = num(err.code);
+  if (code !== null) parts.push(`code ${code}`);
+  const subcode = num(err.error_subcode);
+  if (subcode !== null) parts.push(`subcode ${subcode}`);
+  const type = str(err.type, 60);
+  if (type) parts.push(`type ${type}`);
+  // fbtrace_id is returned top-level by Meta; check nested as fallback.
+  const trace = str(root.fbtrace_id, 80) || str(err.fbtrace_id, 80);
+  if (trace) parts.push(`trace ${trace}`);
+
+  const message = str(err.message, 220);
+  const userTitle = str(err.error_user_title, 120);
+  const userMsg = str(err.error_user_msg, 220);
+
+  let detail = parts.length > 0 ? parts.join(', ') : 'no structured error detail';
+  if (message) detail += `: ${message}`;
+  const userBits = [userTitle, userMsg].filter(Boolean).join(' — ');
+  if (userBits) detail += ` [Meta user message: ${userBits}]`;
+  return detail.slice(0, 700);
+}
+
+/**
  * Redacts sensitive tokens, codes, secrets, and passwords before logging.
  */
 export function redactSensitiveText(input: string): string {
