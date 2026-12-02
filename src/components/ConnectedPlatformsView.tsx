@@ -48,6 +48,93 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
     redirectUri?: string;
   } | null>(null);
 
+  const [refreshingPlatform, setRefreshingPlatform] =
+    useState<PlatformId | null>(null);
+
+  const describeTokenLifecycle = (account?: ConnectedSocialAccountDTO) => {
+    if (!account) return null;
+    const hasToken = Boolean(
+      account.status === 'connected' ||
+        account.status === 'error' ||
+        account.status === 'expired' ||
+        account.tokenExpiresAt ||
+        account.lastValidatedAt
+    );
+    if (!hasToken) return null;
+    let expiryLabel = 'Meta reports no expiry for this token';
+    if (account.tokenExpiresAt) {
+      const msLeft =
+        new Date(account.tokenExpiresAt).getTime() - Date.now();
+      const daysLeft = Math.floor(msLeft / (24 * 60 * 60 * 1000));
+      expiryLabel =
+        msLeft <= 0
+          ? `Expired ${new Date(account.tokenExpiresAt).toLocaleDateString()}`
+          : daysLeft === 0
+            ? 'Expires within 24 hours'
+            : `Expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
+    }
+    const validatedLabel = account.lastValidatedAt
+      ? `Last validated ${new Date(account.lastValidatedAt).toLocaleString()}`
+      : 'Not yet validated';
+    const refreshLabel = account.lastRefreshResult
+      ? account.lastRefreshResult.startsWith('success')
+        ? 'Auto-refresh: succeeded'
+        : account.lastRefreshResult.startsWith('failed')
+          ? 'Auto-refresh: failed (stored token kept)'
+          : account.lastRefreshResult.startsWith('skipped')
+            ? 'Auto-refresh: skipped'
+            : 'Auto-refresh: checked'
+      : null;
+    return { expiryLabel, validatedLabel, refreshLabel };
+  };
+
+  const handleValidateAndRefresh = async (platform: PlatformId) => {
+    if (refreshingPlatform !== null) return;
+    setRefreshingPlatform(platform);
+    setFeedbackBanner(null);
+    try {
+      const res = await apiFetch('/api/oauth/meta/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ platform }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Token check failed.');
+      }
+      await onRefreshOAuthStatus();
+      const label = platform === 'instagram' ? 'Instagram' : 'Facebook';
+      if (data.validation?.requiresReconnect) {
+        setFeedbackBanner({
+          tone: 'error',
+          title: `${label} needs reconnection`,
+          message: data.validation.detail || 'Reconnect your account.',
+        });
+      } else if (data.refresh?.refreshed) {
+        setFeedbackBanner({
+          tone: 'success',
+          title: `${label} token refreshed`,
+          message: 'A fresh token was issued and stored securely. No further action needed.',
+        });
+      } else {
+        setFeedbackBanner({
+          tone: 'success',
+          title: `${label} token is healthy`,
+          message: data.validation?.detail || 'Validated successfully with Meta.',
+        });
+      }
+    } catch (err) {
+      setFeedbackBanner({
+        tone: 'error',
+        title: 'Token check failed',
+        message: err instanceof Error ? err.message : 'Token check failed.',
+      });
+    } finally {
+      setRefreshingPlatform(null);
+    }
+  };
+
   const instagramAccount = connectedAccounts.find(
     (a) => a.platform === 'instagram'
   );
@@ -218,6 +305,20 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
         });
         return;
       }
+
+      // Surface the exact OAuth configuration so a Meta dialog error such as
+      // "Facebook Login is currently unavailable for this app" can be
+      // diagnosed (app mode/roles, config_id, redirect URI) without guessing.
+      const authModeLabel =
+        data.authMode === 'facebook_login_for_business'
+          ? 'Facebook Login for Business (config_id)'
+          : 'Standard OAuth Scope Flow';
+      setFeedbackBanner({
+        tone: 'info',
+        title: 'Meta authorization dialog opened',
+        message: `Mode: ${authModeLabel}. If Meta reports "Facebook Login is currently unavailable for this app", verify in the Meta Developer Dashboard: app is in Live mode (or your user has an app role), the config_id (if used) belongs to this app and includes pages_show_list / pages_manage_posts, and the redirect URI below is registered exactly.`,
+        redirectUri: data.redirectUri,
+      });
 
       // Open the official Meta authorization endpoint directly in popup
       const popup = window.open(
@@ -440,6 +541,11 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   <span>Connected</span>
                 </span>
+              ) : instagramAccount?.status === 'expired' ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>Token Expired</span>
+                </span>
               ) : instagramAccount?.status === 'error' ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 dark:text-red-400 whitespace-nowrap shrink-0">
                   <AlertTriangle className="h-3.5 w-3.5" />
@@ -523,10 +629,57 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
                     : 'Awaiting META_APP_ID / META_APP_SECRET'}
                 </dd>
               </div>
+
+              {describeTokenLifecycle(instagramAccount) && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-zinc-500 dark:text-zinc-400">
+                      Token health
+                    </dt>
+                    <dd className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                      {describeTokenLifecycle(instagramAccount)?.expiryLabel}
+                      {instagramAccount?.tokenType
+                        ? ` · ${instagramAccount.tokenType}`
+                        : ''}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-zinc-500 dark:text-zinc-400">
+                      Validation
+                    </dt>
+                    <dd className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                      {describeTokenLifecycle(instagramAccount)?.validatedLabel}
+                      {describeTokenLifecycle(instagramAccount)?.refreshLabel
+                        ? ` · ${describeTokenLifecycle(instagramAccount)?.refreshLabel}`
+                        : ''}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
           </div>
 
           <div className="mt-6 border-t border-zinc-100 pt-4 dark:border-zinc-800/60 space-y-2.5">
+            {instagramAccount?.status === 'connected' ||
+            instagramAccount?.status === 'expired' ? (
+              <button
+                type="button"
+                disabled={refreshingPlatform === 'instagram'}
+                onClick={() => void handleValidateAndRefresh('instagram')}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                {refreshingPlatform === 'instagram' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {refreshingPlatform === 'instagram'
+                    ? 'Checking token...'
+                    : 'Check & refresh token'}
+                </span>
+              </button>
+            ) : null}
             {instagramAccount?.status === 'connected' ? (
               <div className="flex items-center gap-2.5">
                 <button
@@ -605,6 +758,11 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
               ) : facebookAccount?.status === 'pending_page_selection' ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
                   <span>Select Page</span>
+                </span>
+              ) : facebookAccount?.status === 'expired' ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>Token Expired</span>
                 </span>
               ) : facebookAccount?.status === 'error' ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 dark:text-red-400 whitespace-nowrap shrink-0">
@@ -727,10 +885,57 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
                   AES-256-GCM Encrypted at Rest
                 </dd>
               </div>
+
+              {describeTokenLifecycle(facebookAccount) && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-zinc-500 dark:text-zinc-400">
+                      Token health
+                    </dt>
+                    <dd className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                      {describeTokenLifecycle(facebookAccount)?.expiryLabel}
+                      {facebookAccount?.tokenType
+                        ? ` · ${facebookAccount.tokenType}`
+                        : ''}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-zinc-500 dark:text-zinc-400">
+                      Validation
+                    </dt>
+                    <dd className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                      {describeTokenLifecycle(facebookAccount)?.validatedLabel}
+                      {describeTokenLifecycle(facebookAccount)?.refreshLabel
+                        ? ` · ${describeTokenLifecycle(facebookAccount)?.refreshLabel}`
+                        : ''}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
           </div>
 
           <div className="mt-6 border-t border-zinc-100 pt-4 dark:border-zinc-800/60 space-y-2.5">
+            {facebookAccount?.status === 'connected' ||
+            facebookAccount?.status === 'expired' ? (
+              <button
+                type="button"
+                disabled={refreshingPlatform === 'facebook'}
+                onClick={() => void handleValidateAndRefresh('facebook')}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                {refreshingPlatform === 'facebook' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {refreshingPlatform === 'facebook'
+                    ? 'Checking token...'
+                    : 'Check & refresh token'}
+                </span>
+              </button>
+            ) : null}
             {facebookAccount?.status === 'connected' ||
             facebookAccount?.status === 'pending_page_selection' ? (
               <div className="flex items-center gap-2.5">

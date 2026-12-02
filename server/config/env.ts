@@ -11,6 +11,12 @@ export interface AppConfig {
   runMode: ServerRunMode;
   schedulerEnabled: boolean;
   schedulerIntervalMs: number;
+  tokenLifecycle: {
+    enabled: boolean;
+    intervalMs: number;
+    expiryThresholdDays: number;
+    validationStaleHours: number;
+  };
   trustProxyHops: number;
   appUrl: string;
   frontendUrl: string;
@@ -136,6 +142,35 @@ export function getConfig(): AppConfig {
       ? Math.min(parsedInterval, 60000)
       : 5000;
 
+  // Meta token-lifecycle sweep: validation + officially-supported refresh.
+  // Runs on the same scheduler gating (RUN_MODE != web, SCHEDULER_ENABLED).
+  const parsedLifecycleInterval = Number(
+    getEnv('TOKEN_LIFECYCLE_INTERVAL_MS', String(6 * 60 * 60 * 1000))
+  );
+  const lifecycleIntervalMs =
+    Number.isFinite(parsedLifecycleInterval) &&
+    parsedLifecycleInterval >= 5 * 60 * 1000
+      ? Math.min(parsedLifecycleInterval, 24 * 60 * 60 * 1000)
+      : 6 * 60 * 60 * 1000;
+  const parsedThresholdDays = Number(
+    getEnv('TOKEN_REFRESH_EXPIRY_THRESHOLD_DAYS', '7')
+  );
+  const expiryThresholdDays =
+    Number.isFinite(parsedThresholdDays) &&
+    parsedThresholdDays >= 1 &&
+    parsedThresholdDays <= 30
+      ? parsedThresholdDays
+      : 7;
+  const parsedStaleHours = Number(
+    getEnv('TOKEN_VALIDATION_STALE_HOURS', '24')
+  );
+  const validationStaleHours =
+    Number.isFinite(parsedStaleHours) &&
+    parsedStaleHours >= 1 &&
+    parsedStaleHours <= 168
+      ? parsedStaleHours
+      : 24;
+
   const parsedProxyHops = Number(getEnv('TRUST_PROXY_HOPS', '1'));
   const trustProxyHops =
     Number.isInteger(parsedProxyHops) && parsedProxyHops >= 0 && parsedProxyHops <= 5
@@ -178,6 +213,12 @@ export function getConfig(): AppConfig {
     runMode,
     schedulerEnabled,
     schedulerIntervalMs,
+    tokenLifecycle: {
+      enabled: schedulerEnabled,
+      intervalMs: lifecycleIntervalMs,
+      expiryThresholdDays,
+      validationStaleHours,
+    },
     trustProxyHops,
     appUrl,
     frontendUrl,

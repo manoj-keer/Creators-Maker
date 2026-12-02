@@ -20,6 +20,10 @@ import {
   redactSensitiveLogText,
 } from './server/services/cryptoService.ts';
 import { publishingService } from './server/services/publishingService.ts';
+import {
+  startTokenLifecycleScheduler,
+  stopTokenLifecycleScheduler,
+} from './server/services/metaTokenLifecycleService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -335,10 +339,12 @@ async function startServer() {
       `Creator's Maker (CM Studio) running in worker-only mode (interval ${config.schedulerIntervalMs}ms)`
     );
     publishingService.startPublishingScheduler(config.schedulerIntervalMs);
+    startTokenLifecycleScheduler();
 
     const shutdownWorker = async (signal: string) => {
       console.log(`Received ${signal}. Stopping publishing worker...`);
       publishingService.stopPublishingScheduler();
+      stopTokenLifecycleScheduler();
       try {
         await dbRepository.closePool();
       } catch {
@@ -357,6 +363,7 @@ async function startServer() {
   // Start background publishing & scheduling engine when enabled (default in 'all' mode)
   if (config.schedulerEnabled) {
     publishingService.startPublishingScheduler(config.schedulerIntervalMs);
+    startTokenLifecycleScheduler();
   }
 
   if (config.nodeEnv !== 'production') {
@@ -410,6 +417,7 @@ async function startServer() {
     shuttingDown = true;
     console.log(`Received ${signal}. Starting graceful shutdown...`);
     publishingService.stopPublishingScheduler();
+    stopTokenLifecycleScheduler();
 
     await new Promise<void>((resolve) => {
       httpServer.close(() => resolve());

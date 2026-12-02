@@ -238,6 +238,11 @@ async function runTokenEncryptionTests() {
         accountName: 'Old IG',
         accountHandle: '@oldig',
         encryptedUserAccessToken: legacyEncrypt(KEY_A, 'old_suat_tok'),
+        // Legacy SUAT-shaped row: SUAT connections never store Page tokens/pages
+        encryptedPageAccessToken: null,
+        availablePages: [],
+        selectedFacebookPageId: null,
+        selectedFacebookPageName: null,
         tokenExpiresAt: new Date(Date.now() + 86400_000).toISOString(),
       });
 

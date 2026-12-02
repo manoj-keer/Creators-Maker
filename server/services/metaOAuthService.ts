@@ -76,6 +76,7 @@ export const metaOAuthService = {
       hasFacebookConfigId: Boolean(meta.facebookConfigId),
       hasInstagramConfigId: Boolean(meta.instagramConfigId),
       hasInstagramSystemUserConfig: meta.hasInstagramSystemUserConfig,
+      redirectUriIsHttps: meta.redirectUri.startsWith('https://'),
       facebookAuthMode: (meta.facebookConfigId
         ? 'facebook_login_for_business'
         : 'classic_facebook_login') as MetaAuthMode,
@@ -243,6 +244,39 @@ export const metaOAuthService = {
       );
     }
 
+    // Multi-customer protection: the SUAT path connects the deployment owner's
+    // single configured asset. Never silently overwrite an existing OAuth
+    // connection (an independent customer's authorization) with the
+    // deployment SUAT. The owner must disconnect first (explicit action).
+    // Legacy rows predate tokenType: OAuth Instagram rows always carry a Page
+    // token and/or discovered Pages, while SUAT rows never do — use that to
+    // tell a legacy SUAT reconnect (allowed) from an OAuth connection (kept).
+    {
+      const existingRows = await dbRepository.listSocialAccounts(
+        params.workspaceId
+      );
+      const existingIg = existingRows.find((a) => a.platform === 'instagram');
+      const looksLikeOAuthConnection =
+        existingIg?.tokenType === 'USER' ||
+        existingIg?.tokenType === 'PAGE' ||
+        (existingIg?.tokenType !== 'SYSTEM_USER' &&
+          (Boolean(existingIg?.encryptedPageAccessToken) ||
+            (existingIg?.availablePages || []).length > 0 ||
+            Boolean(existingIg?.selectedFacebookPageId)));
+      if (
+        existingIg &&
+        existingIg.status === 'connected' &&
+        existingIg.encryptedUserAccessToken &&
+        looksLikeOAuthConnection &&
+        existingIg.platformAccountId &&
+        existingIg.platformAccountId !== instagramAccountId
+      ) {
+        throw new Error(
+          'This workspace already has an Instagram account connected via OAuth. Disconnect it first before connecting the deployment System User account.'
+        );
+      }
+    }
+
     const appSecretProof = createHmac('sha256', meta.appSecret)
       .update(accessToken)
       .digest('hex');
@@ -254,28 +288,57 @@ export const metaOAuthService = {
       `https://graph.facebook.com/${meta.graphApiVersion}/debug_token`
     );
     debugUrl.searchParams.set('input_token', accessToken);
+    // Meta documents the app access token as an `access_token` query parameter
+    // for /debug_token. Send it there (Bearer app tokens are not documented
+    // for this endpoint and can be rejected).
     const appAccessToken = `${meta.appId}|${meta.appSecret}`;
+    debugUrl.searchParams.set('access_token', appAccessToken);
     const debugRes = await fetch(debugUrl.toString(), {
-      headers: { Authorization: `Bearer ${appAccessToken}` },
       signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
     });
     const debugPayload = (await debugRes.json().catch(() => ({}))) as {
       data?: {
+        app_id?: string;
+        type?: string;
         is_valid?: boolean;
         expires_at?: number;
+        data_access_expires_at?: number;
         scopes?: string[];
+        granular_scopes?: Array<{ scope?: string }>;
       };
-      error?: { message?: string };
+      error?: { message?: string; code?: number };
     };
     if (!debugRes.ok || !debugPayload.data) {
+      const metaDetail = debugPayload.error?.message
+        ? ` Meta error (code ${debugPayload.error.code ?? 'unknown'}): ${redactSensitiveText(debugPayload.error.message)}`
+        : '';
       throw new Error(
-        'Meta could not validate the System User token. Confirm it was generated for this app and try again.'
+        `Meta could not validate the System User token. Confirm it was generated for this app and that META_APP_ID / META_APP_SECRET match the app that issued it.${metaDetail}`
+      );
+    }
+    // The SUAT must belong to the configured app. A token generated for a
+    // different app validates as a token but is unusable for this app.
+    if (
+      debugPayload.data.app_id &&
+      String(debugPayload.data.app_id) !== String(meta.appId)
+    ) {
+      throw new Error(
+        'The configured System User token was generated for a different Meta app than META_APP_ID. Generate a new SUAT for this app and update META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN.'
       );
     }
     if (debugPayload.data.is_valid === false) {
       throw new Error('The configured Meta System User token is invalid or revoked.');
     }
-    const grantedScopes = debugPayload.data.scopes || [];
+    // SUAT permissions may be reported via legacy `scopes` or
+    // `granular_scopes`; accept either.
+    const grantedScopes = Array.from(
+      new Set([
+        ...(debugPayload.data.scopes || []),
+        ...((debugPayload.data.granular_scopes || [])
+          .map((g) => g.scope)
+          .filter((scope): scope is string => Boolean(scope))),
+      ])
+    );
     const requiredScopes = [
       'instagram_basic',
       'instagram_content_publish',
@@ -327,7 +390,7 @@ export const metaOAuthService = {
         platformAccountId: profileData.id,
         accountName: profileData.name || handle,
         accountHandle: handle,
-        accountType: `Instagram Professional'}`,
+        accountType: 'Instagram Professional',
         selectedFacebookPageId: null,
         selectedFacebookPageName: null,
         availablePages: [],
@@ -338,6 +401,19 @@ export const metaOAuthService = {
           debugPayload.data.expires_at && debugPayload.data.expires_at > 0
             ? new Date(debugPayload.data.expires_at * 1000).toISOString()
             : null,
+        tokenType: 'SYSTEM_USER',
+        tokenIssuedAt: nowIso,
+        dataAccessExpiresAt:
+          debugPayload.data.data_access_expires_at &&
+          debugPayload.data.data_access_expires_at > 0
+            ? new Date(
+                debugPayload.data.data_access_expires_at * 1000
+              ).toISOString()
+            : null,
+        metaAppId: meta.appId,
+        lastValidatedAt: nowIso,
+        lastRefreshAttemptAt: null,
+        lastRefreshResult: null,
         connectedAt: nowIso,
         disconnectedAt: null,
         lastErrorMessage: null,
@@ -478,10 +554,11 @@ export const metaOAuthService = {
         expires_in?: number;
       };
 
-      // 2. Exchange for long-lived user access token (~60 days)
-      let userAccessToken = tokenData.access_token;
-      let expiresInSeconds = tokenData.expires_in || 5184000;
-
+      // 2. Exchange for long-lived user access token (~60 days).
+      // NEVER silently fall back to the short-lived token: short-lived user
+      // tokens (and Page tokens derived from them) expire within hours and
+      // force constant reconnection. Fail the connection instead so the
+      // user retries while the exchange can still succeed.
       const longLivedParams = new URLSearchParams({
         grant_type: 'fb_exchange_token',
         client_id: meta.appId,
@@ -493,23 +570,66 @@ export const metaOAuthService = {
         `https://graph.facebook.com/${meta.graphApiVersion}/oauth/access_token?${longLivedParams.toString()}`,
         { signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS) }
       );
-      if (longRes.ok) {
-        const longData = (await longRes.json()) as {
-          access_token?: string;
-          expires_in?: number;
-        };
-        if (longData.access_token) {
-          userAccessToken = longData.access_token;
-        }
-        if (longData.expires_in) {
-          expiresInSeconds = longData.expires_in;
-        }
+      const longData = (await longRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        expires_in?: number;
+        error?: { message?: string; code?: number };
+      };
+      if (!longRes.ok || !longData.access_token) {
+        const metaDetail = longData.error?.message
+          ? ` Meta error (code ${longData.error.code ?? 'unknown'}): ${redactSensitiveText(longData.error.message)}`
+          : '';
+        throw new Error(
+          `Failed to exchange for a long-lived user token. Short-lived tokens expire within hours and are not stored.${metaDetail} Please retry the connection.`
+        );
       }
+      const userAccessToken = longData.access_token;
+      const expiresInSeconds = longData.expires_in || 5184000;
 
+      const tokenIssuedAt = new Date().toISOString();
       const tokenExpiresAt = new Date(
         Date.now() + expiresInSeconds * 1000
       ).toISOString();
       const encryptedUserToken = encryptTokenAtRest(userAccessToken);
+
+      // 2b. Capture authoritative token metadata (type, app, data-access
+      // expiry) via debug_token. Never invent expiry: null means Meta did
+      // not supply it.
+      let tokenType: string | null = 'USER';
+      let dataAccessExpiresAt: string | null = null;
+      try {
+        const dbgUrl = new URL(
+          `https://graph.facebook.com/${meta.graphApiVersion}/debug_token`
+        );
+        dbgUrl.searchParams.set('input_token', userAccessToken);
+        dbgUrl.searchParams.set(
+          'access_token',
+          `${meta.appId}|${meta.appSecret}`
+        );
+        const dbgRes = await fetch(dbgUrl.toString(), {
+          signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
+        });
+        const dbgData = (await dbgRes.json().catch(() => ({}))) as {
+          data?: {
+            type?: string;
+            expires_at?: number;
+            data_access_expires_at?: number;
+          };
+        };
+        if (dbgRes.ok && dbgData.data) {
+          if (dbgData.data.type) tokenType = String(dbgData.data.type);
+          if (
+            dbgData.data.data_access_expires_at &&
+            dbgData.data.data_access_expires_at > 0
+          ) {
+            dataAccessExpiresAt = new Date(
+              dbgData.data.data_access_expires_at * 1000
+            ).toISOString();
+          }
+        }
+      } catch {
+        // Metadata capture is best-effort; connection proceeds without it
+      }
 
       // 3. Inspect granted permissions (/me/permissions)
       const permRes = await fetch(
@@ -665,6 +785,13 @@ export const metaOAuthService = {
             encryptedUserAccessToken: encryptedUserToken,
             encryptedPageAccessToken: single.encryptedPageToken,
             tokenExpiresAt,
+            tokenType: 'PAGE',
+            tokenIssuedAt,
+            dataAccessExpiresAt,
+            metaAppId: meta.appId,
+            lastValidatedAt: nowIso,
+            lastRefreshAttemptAt: null,
+            lastRefreshResult: null,
             connectedAt: nowIso,
             disconnectedAt: null,
             lastErrorMessage: null,
@@ -689,6 +816,13 @@ export const metaOAuthService = {
             grantedScopes,
             encryptedUserAccessToken: encryptedUserToken,
             tokenExpiresAt,
+            tokenType: 'USER',
+            tokenIssuedAt,
+            dataAccessExpiresAt,
+            metaAppId: meta.appId,
+            lastValidatedAt: nowIso,
+            lastRefreshAttemptAt: null,
+            lastRefreshResult: null,
             lastErrorMessage: null,
           });
           return {
@@ -742,6 +876,13 @@ export const metaOAuthService = {
           ? encryptTokenAtRest(pageWithIg.access_token)
           : encryptedUserToken,
         tokenExpiresAt,
+        tokenType: 'PAGE',
+        tokenIssuedAt,
+        dataAccessExpiresAt,
+        metaAppId: meta.appId,
+        lastValidatedAt: nowIso,
+        lastRefreshAttemptAt: null,
+        lastRefreshResult: null,
         connectedAt: nowIso,
         disconnectedAt: null,
         lastErrorMessage: null,
@@ -817,6 +958,8 @@ export const metaOAuthService = {
         selectedFacebookPageId: match.id,
         selectedFacebookPageName: match.name,
         encryptedPageAccessToken: match.encryptedPageToken,
+        tokenType: 'PAGE',
+        lastValidatedAt: new Date().toISOString(),
         connectedAt: new Date().toISOString(),
         disconnectedAt: null,
         lastErrorMessage: null,

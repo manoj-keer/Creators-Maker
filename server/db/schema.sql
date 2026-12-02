@@ -150,6 +150,13 @@ CREATE TABLE IF NOT EXISTS connected_social_accounts (
   encrypted_user_access_token TEXT,
   encrypted_page_access_token TEXT,
   token_expires_at TIMESTAMPTZ,
+  token_type TEXT,
+  token_issued_at TIMESTAMPTZ,
+  data_access_expires_at TIMESTAMPTZ,
+  meta_app_id TEXT,
+  last_validated_at TIMESTAMPTZ,
+  last_refresh_attempt_at TIMESTAMPTZ,
+  last_refresh_result TEXT,
   connected_at TIMESTAMPTZ,
   disconnected_at TIMESTAMPTZ,
   last_error_message TEXT,
@@ -297,7 +304,29 @@ CREATE TABLE IF NOT EXISTS workspace_notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_workspace ON workspace_notifications(workspace_id, is_read, created_at DESC);
 
+-- 15. Token lifecycle columns (2026-12 stability audit). Idempotent: safe for
+-- existing production databases where connected_social_accounts already exists.
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS token_type TEXT;
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS token_issued_at TIMESTAMPTZ;
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS data_access_expires_at TIMESTAMPTZ;
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS meta_app_id TEXT;
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS last_validated_at TIMESTAMPTZ;
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS last_refresh_attempt_at TIMESTAMPTZ;
+ALTER TABLE connected_social_accounts ADD COLUMN IF NOT EXISTS last_refresh_result TEXT;
+CREATE INDEX IF NOT EXISTS idx_social_accounts_token_expiry ON connected_social_accounts(status, token_expires_at);
+
+-- Single-row lease so only one instance runs the token-lifecycle sweep at a time.
+CREATE TABLE IF NOT EXISTS token_lifecycle_sweep_lease (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  locked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  locked_by TEXT NOT NULL DEFAULT ''
+);
+
 INSERT INTO schema_migrations (version, description)
 VALUES ('2026_01_initial_production_schema', 'Idempotent base schema, constraints, and indexes for CM Studio')
+ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026_12_meta_token_lifecycle', 'Token lifecycle columns on connected_social_accounts (type, issued/expiry, app id, validation/refresh tracking)')
 ON CONFLICT (version) DO NOTHING;
 
