@@ -18,6 +18,7 @@ export interface AppConfig {
   databaseUrl: string;
   sessionSecret: string;
   tokenEncryptionKey: string;
+  tokenEncryptionKeyPrevious: string;
   isUsingFallbackSessionSecret: boolean;
   isUsingFallbackEncryptionKey: boolean;
   allowLocalMediaFallbackInProd: boolean;
@@ -148,6 +149,7 @@ export function getConfig(): AppConfig {
 
   const rawSessionSecret = getEnv('SESSION_SECRET');
   const rawEncryptionKey = getEnv('TOKEN_ENCRYPTION_KEY');
+  const rawEncryptionKeyPrevious = getEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS');
 
   const cloudName = getEnv('CLOUDINARY_CLOUD_NAME');
   const cloudKey = getEnv('CLOUDINARY_API_KEY');
@@ -183,6 +185,7 @@ export function getConfig(): AppConfig {
     databaseUrl: getEnv('DATABASE_URL'),
     sessionSecret: rawSessionSecret || DEV_FALLBACK_SESSION_SECRET,
     tokenEncryptionKey: rawEncryptionKey || DEV_FALLBACK_ENCRYPTION_KEY,
+    tokenEncryptionKeyPrevious: rawEncryptionKeyPrevious,
     isUsingFallbackSessionSecret: !rawSessionSecret,
     isUsingFallbackEncryptionKey: !rawEncryptionKey,
     allowLocalMediaFallbackInProd:
@@ -266,6 +269,18 @@ export function validateProductionConfig(config: AppConfig = getConfig()): {
     warnings.push(
       'SESSION_SECRET and TOKEN_ENCRYPTION_KEY should be distinct secrets for defense-in-depth.'
     );
+  }
+
+  if (config.tokenEncryptionKeyPrevious) {
+    if (config.tokenEncryptionKeyPrevious === config.tokenEncryptionKey) {
+      warnings.push(
+        'TOKEN_ENCRYPTION_KEY_PREVIOUS is identical to TOKEN_ENCRYPTION_KEY; remove it to avoid confusion.'
+      );
+    } else {
+      warnings.push(
+        'TOKEN_ENCRYPTION_KEY_PREVIOUS is set (key rotation in progress). After running the token re-encryption migration, remove it.'
+      );
+    }
   }
 
   const appOrigin = parseExactOrigin(config.appUrl);

@@ -1321,23 +1321,53 @@ export default function App() {
                     activity?: ActivityItem;
                   };
 
-                  if (storageStatus?.cloudinaryConfigured && payload.file) {
-                    const directResult = await uploadFileViaSignedCloudinary({
-                      file: payload.file,
-                      mimeType: payload.mimeType,
-                      durationSeconds: payload.durationSeconds,
-                      width: payload.width,
-                      height: payload.height,
-                    });
-                    data = {
-                      media: directResult.media as MediaLibraryItemDTO,
-                      mediaLibrary: directResult.mediaLibrary as
-                        | MediaLibraryItemDTO[]
-                        | undefined,
-                      activity: directResult.activity as
-                        | ActivityItem
-                        | undefined,
-                    };
+                  const shouldTrySignedUpload =
+                    payload.file &&
+                    (storageStatus?.cloudinaryConfigured ||
+                      (storageStatus === null &&
+                        payload.fileSizeBytes > 8 * 1024 * 1024));
+                  if (shouldTrySignedUpload) {
+                    try {
+                      const directResult = await uploadFileViaSignedCloudinary({
+                        file: payload.file!,
+                        mimeType: payload.mimeType,
+                        durationSeconds: payload.durationSeconds,
+                        width: payload.width,
+                        height: payload.height,
+                      });
+                      data = {
+                        media: directResult.media as MediaLibraryItemDTO,
+                        mediaLibrary: directResult.mediaLibrary as
+                          | MediaLibraryItemDTO[]
+                          | undefined,
+                        activity: directResult.activity as
+                          | ActivityItem
+                          | undefined,
+                      };
+                    } catch (signedErr) {
+                      if (storageStatus?.cloudinaryConfigured) {
+                        throw signedErr;
+                      }
+                      const res = await apiFetch('/api/media/upload', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        body: JSON.stringify({
+                          originalFilename: payload.originalFilename,
+                          mimeType: payload.mimeType,
+                          fileSizeBytes: payload.fileSizeBytes,
+                          base64Data: payload.base64Data,
+                          durationSeconds: payload.durationSeconds,
+                          width: payload.width,
+                          height: payload.height,
+                        }),
+                      });
+                      const json = await res.json();
+                      if (!res.ok || !json.success) {
+                        throw new Error(json.error || 'Failed to upload media.');
+                      }
+                      data = json;
+                    }
                   } else {
                     const res = await apiFetch('/api/media/upload', {
                       method: 'POST',

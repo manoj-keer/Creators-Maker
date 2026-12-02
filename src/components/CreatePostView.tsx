@@ -299,21 +299,67 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
       };
       let updatedMediaLibrary: MediaLibraryItemDTO[] | undefined;
 
-      if (storageStatus?.cloudinaryConfigured && nextMedia.file) {
+      // Use signed direct upload when Cloudinary is confirmed configured, or
+      // when storage status is still unknown (null) and the file is too large
+      // for the JSON /api/media/upload path. Falls back to /api/media/upload
+      // if the signed path is unavailable (e.g. local dev without Cloudinary).
+      const shouldTrySignedUpload =
+        nextMedia.file &&
+        (storageStatus?.cloudinaryConfigured ||
+          (storageStatus === null && nextMedia.sizeBytes > 8 * 1024 * 1024));
+
+      if (shouldTrySignedUpload) {
         setUploadStageText(
           `Uploading "${nextMedia.name}" directly to Cloudinary (signed)...`
         );
-        const directResult = await uploadFileViaSignedCloudinary({
-          file: nextMedia.file,
-          mimeType: nextMedia.type,
-          durationSeconds: nextMedia.durationSeconds,
-          width: nextMedia.width,
-          height: nextMedia.height,
-        });
-        serverMedia = directResult.media;
-        updatedMediaLibrary = Array.isArray(directResult.mediaLibrary)
-          ? (directResult.mediaLibrary as MediaLibraryItemDTO[])
-          : undefined;
+        try {
+          const directResult = await uploadFileViaSignedCloudinary({
+            file: nextMedia.file!,
+            mimeType: nextMedia.type,
+            durationSeconds: nextMedia.durationSeconds,
+            width: nextMedia.width,
+            height: nextMedia.height,
+          });
+          serverMedia = directResult.media;
+          updatedMediaLibrary = Array.isArray(directResult.mediaLibrary)
+            ? (directResult.mediaLibrary as MediaLibraryItemDTO[])
+            : undefined;
+        } catch (signedErr) {
+          // If Cloudinary is confirmed configured, surface the real error.
+          // Otherwise (unknown status), fall back to the JSON upload path.
+          if (storageStatus?.cloudinaryConfigured) {
+            throw signedErr;
+          }
+          setUploadStageText(
+            `Signed upload unavailable, falling back to server upload for "${nextMedia.name}"...`
+          );
+          const res = await apiFetch('/api/media/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              originalFilename: nextMedia.name,
+              mimeType: nextMedia.type,
+              fileSizeBytes: nextMedia.sizeBytes,
+              base64Data,
+              durationSeconds: nextMedia.durationSeconds,
+              width: nextMedia.width,
+              height: nextMedia.height,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(
+              data.error ||
+                (signedErr instanceof Error ? signedErr.message : undefined) ||
+                'Server media upload failed.'
+            );
+          }
+          serverMedia = data.media;
+          updatedMediaLibrary = Array.isArray(data.mediaLibrary)
+            ? (data.mediaLibrary as MediaLibraryItemDTO[])
+            : undefined;
+        }
       } else {
         setUploadProgress(65);
         const res = await apiFetch('/api/media/upload', {

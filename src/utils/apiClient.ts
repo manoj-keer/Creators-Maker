@@ -204,6 +204,33 @@ export interface SignedDirectUploadResult {
  * backend-signed signature, then registers the verified asset in PostgreSQL.
  * Supports large video files (> 8 MB) without buffering base64 through Express.
  */
+function isRetryableUploadError(err: unknown): boolean {
+  // Network failures (TypeError from fetch) and 5xx responses are transient;
+  // Render free-tier cold starts commonly surface as these.
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message : '';
+  return /HTTP 5\d\d/.test(msg);
+}
+
+async function withUploadRetry<T>(
+  label: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isRetryableUploadError(err)) throw err;
+    await new Promise((r) => setTimeout(r, 1200));
+    try {
+      return await fn();
+    } catch (retryErr) {
+      throw new Error(
+        `${label} failed after retry. The backend may be starting up (Render cold start) — please try again in a moment.`
+      );
+    }
+  }
+}
+
 export async function uploadFileViaSignedCloudinary(params: {
   file: File;
   mimeType: string;
@@ -211,21 +238,27 @@ export async function uploadFileViaSignedCloudinary(params: {
   width: number | null;
   height: number | null;
 }): Promise<SignedDirectUploadResult> {
-  const sigRes = await apiFetch('/api/media/cloudinary-signature', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({
-      originalFilename: params.file.name,
-      mimeType: params.mimeType,
-      fileSizeBytes: params.file.size,
-    }),
-  });
+  const sigRes = await withUploadRetry(
+    'Signed upload token request',
+    () =>
+      apiFetch('/api/media/cloudinary-signature', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          originalFilename: params.file.name,
+          mimeType: params.mimeType,
+          fileSizeBytes: params.file.size,
+        }),
+      })
+  );
 
   const sigData = await sigRes.json().catch(() => null);
   if (!sigRes.ok || !sigData?.success) {
     throw new Error(
-      sigData?.error || 'Failed to obtain signed Cloudinary upload token.'
+      sigRes.status === 413
+        ? 'File is too large for the server. Use a smaller file or ensure Cloudinary is configured for direct upload.'
+        : sigData?.error || 'Failed to obtain signed Cloudinary upload token.'
     );
   }
 
@@ -258,21 +291,25 @@ export async function uploadFileViaSignedCloudinary(params: {
     );
   }
 
-  const registerRes = await apiFetch('/api/media/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({
-      originalFilename: params.file.name,
-      mimeType: params.mimeType,
-      fileSizeBytes: params.file.size,
-      publicId: cloudData.public_id,
-      storageUrl: cloudData.secure_url,
-      durationSeconds: cloudData.duration ?? params.durationSeconds,
-      width: cloudData.width ?? params.width,
-      height: cloudData.height ?? params.height,
-    }),
-  });
+  const registerRes = await withUploadRetry(
+    'Media registration',
+    () =>
+      apiFetch('/api/media/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          originalFilename: params.file.name,
+          mimeType: params.mimeType,
+          fileSizeBytes: params.file.size,
+          publicId: cloudData.public_id,
+          storageUrl: cloudData.secure_url,
+          durationSeconds: cloudData.duration ?? params.durationSeconds,
+          width: cloudData.width ?? params.width,
+          height: cloudData.height ?? params.height,
+        }),
+      })
+  );
 
   const registerData = await registerRes.json().catch(() => null);
   if (!registerRes.ok || !registerData?.success) {

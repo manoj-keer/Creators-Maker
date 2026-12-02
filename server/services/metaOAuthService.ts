@@ -175,6 +175,45 @@ export const metaOAuthService = {
     workspaceId: string;
     userEmail: string;
   }): Promise<PublicConnectedAccountDTO> {
+    try {
+      return await this.connectInstagramSystemUserAccountInner(params);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to connect the configured Instagram account.';
+      // Persist the failure so Connected Platforms can display the exact reason
+      // on reload (mirrors the Facebook OAuth error path).
+      try {
+        await dbRepository.upsertSocialAccount(params.workspaceId, 'instagram', {
+          status: 'error',
+          lastErrorMessage: message,
+        });
+        await dbRepository.appendActivity(
+          params.workspaceId,
+          'Instagram system-user connection failed',
+          message.slice(0, 300),
+          'oauth_error'
+        );
+        await dbRepository.createNotification({
+          workspaceId: params.workspaceId,
+          category: 'account_connection',
+          severity: 'error',
+          title: 'Instagram connection failed',
+          message,
+          platform: 'instagram',
+        });
+      } catch {
+        // Persistence of the error record must never mask the original error
+      }
+      throw err;
+    }
+  },
+
+  async connectInstagramSystemUserAccountInner(params: {
+    workspaceId: string;
+    userEmail: string;
+  }): Promise<PublicConnectedAccountDTO> {
     const { meta } = getConfig();
     const accessToken = meta.instagramSystemUserAccessToken;
     const instagramAccountId = meta.instagramAccountId;
@@ -491,7 +530,7 @@ export const metaOAuthService = {
         }
       }
 
-      if (grantedScopes.length > 0) {
+      {
         const requiredScopes =
           platform === 'instagram'
             ? REQUIRED_INSTAGRAM_PUBLISHING_SCOPES
@@ -532,8 +571,20 @@ export const metaOAuthService = {
         signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
       });
       if (!pagesRes.ok) {
+        const errText = await pagesRes.text().catch(() => '');
+        let metaDetail = '';
+        try {
+          const parsed = JSON.parse(errText) as {
+            error?: { message?: string; code?: number };
+          };
+          if (parsed.error?.message) {
+            metaDetail = ` Meta error (code ${parsed.error.code ?? 'unknown'}): ${redactSensitiveText(parsed.error.message)}`;
+          }
+        } catch {
+          // Non-JSON error body; keep generic message
+        }
         throw new Error(
-          'Failed to fetch authorized Facebook Pages from Meta Graph API.'
+          `Failed to fetch authorized Facebook Pages from Meta Graph API.${metaDetail} Ensure pages_show_list and pages_manage_posts were granted during the Meta authorization dialog (check the Facebook Login for Business configuration if one is in use).`
         );
       }
 

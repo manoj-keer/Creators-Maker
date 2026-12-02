@@ -18,6 +18,7 @@ import {
 } from '../db/repository.ts';
 import {
   hashPassword,
+  probeTokenEncryption,
   verifyPasswordConstantTime,
 } from '../services/cryptoService.ts';
 import {
@@ -126,6 +127,12 @@ apiRouter.get('/health', async (_req: Request, res: Response) => {
       : 'local_postgres_compatible',
     databaseHealth: dbHealth,
     storage: storageService.getStorageStatus(),
+    tokenEncryption: {
+      configured: !config.isUsingFallbackEncryptionKey,
+      usingFallback: config.isUsingFallbackEncryptionKey,
+      probeOk: probeTokenEncryption(),
+      previousKeyConfigured: Boolean(config.tokenEncryptionKeyPrevious),
+    },
     metaOAuth: metaOAuthService.getMetaIntegrationConfigStatus(),
     publishingEngine: {
       schedulerActive: config.schedulerEnabled && config.runMode !== 'web',
@@ -1230,7 +1237,11 @@ apiRouter.post(
         err instanceof Error
           ? err.message
           : 'Failed to connect the configured Instagram account.';
-      return res.status(400).json({ success: false, error: message });
+      return res.status(400).json({
+        success: false,
+        errorCode: 'INSTAGRAM_SYSTEM_USER_CONNECT_FAILED',
+        error: message,
+      });
     }
   }
 );
