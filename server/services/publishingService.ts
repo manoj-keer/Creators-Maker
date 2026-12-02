@@ -9,6 +9,7 @@ import {
   type PublishingJobRecord,
 } from '../db/repository.ts';
 import { decryptTokenAtRest } from './cryptoService.ts';
+import { classifyPublishingAuthFailure } from './metaTokenLifecycleService.ts';
 import { validateMediaOnServer } from './storageService.ts';
 
 const MAX_CAPTION_LENGTH = 2200;
@@ -810,6 +811,59 @@ function verifyAndExtractAccountCredentials(
   };
 }
 
+async function stampSuccessfulValidation(
+  workspaceId: string,
+  platform: PlatformId
+): Promise<void> {
+  // A successful publish proves the stored token works. Best-effort only.
+  try {
+    await dbRepository.upsertSocialAccount(workspaceId, platform, {
+      lastValidatedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Never fail publishing on bookkeeping
+  }
+}
+
+async function markAccountAuthFailure(params: {
+  workspaceId: string;
+  platform: PlatformId;
+  code: number;
+  subcode: number;
+  httpStatus: number;
+}): Promise<void> {
+  const verdict = classifyPublishingAuthFailure({
+    code: params.code,
+    subcode: params.subcode,
+    httpStatus: params.httpStatus,
+  });
+  try {
+    await dbRepository.upsertSocialAccount(params.workspaceId, params.platform, {
+      status: verdict.accountStatus,
+      lastErrorMessage: verdict.message,
+    });
+    await dbRepository.appendActivity(
+      params.workspaceId,
+      `${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} authorization failure during publishing`,
+      verdict.message.slice(0, 300),
+      'oauth_error'
+    );
+    await dbRepository.createNotification({
+      workspaceId: params.workspaceId,
+      category: 'account_connection',
+      severity: 'error',
+      title:
+        verdict.accountStatus === 'expired'
+          ? `${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} token expired`
+          : `${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} permission issue`,
+      message: verdict.message,
+      platform: params.platform,
+    });
+  } catch {
+    // Best-effort: never mask the original publishing error
+  }
+}
+
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 let isSchedulerTickRunning = false;
 
@@ -1222,6 +1276,7 @@ export const publishingService = {
           platform: 'instagram',
         });
 
+        await stampSuccessfulValidation(wksId, 'instagram');
         return completedJob;
       } else {
         // Facebook Page Publishing Workflow
@@ -1282,6 +1337,7 @@ export const publishingService = {
           platform: 'facebook',
         });
 
+        await stampSuccessfulValidation(wksId, 'facebook');
         return completedJob;
       }
     } catch (err: unknown) {
@@ -1347,6 +1403,25 @@ export const publishingService = {
         } catch {
           // Ignore account-status update failures
         }
+      }
+
+      // Meta auth failures (codes 10/102/190/200-299): distinguish expired or
+      // revoked tokens (status 'expired', reconnect refreshes the token) from
+      // permission/asset problems (status 'error' with actionable guidance).
+      if (pubErr.errorCode === 'META_PERMISSION_OR_TOKEN_ERROR') {
+        const details = (pubErr.rawDetails || {}) as Record<string, unknown>;
+        const code = typeof details.code === 'number' ? details.code : 0;
+        const subcode =
+          typeof details.subcode === 'number' ? details.subcode : 0;
+        const httpStatus =
+          typeof details.httpStatus === 'number' ? details.httpStatus : 0;
+        await markAccountAuthFailure({
+          workspaceId: wksId,
+          platform: initialJob.platform,
+          code,
+          subcode,
+          httpStatus,
+        });
       }
 
       if (initialJob.draftId) {

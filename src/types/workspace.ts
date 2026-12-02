@@ -220,10 +220,41 @@ export interface ConnectedSocialAccountDTO {
   }>;
   grantedScopes: string[];
   tokenExpiresAt: string | null;
+  tokenType?: string | null;
+  tokenIssuedAt?: string | null;
+  dataAccessExpiresAt?: string | null;
+  metaAppId?: string | null;
+  lastValidatedAt?: string | null;
+  lastRefreshAttemptAt?: string | null;
+  lastRefreshResult?: string | null;
   connectedAt: string | null;
   disconnectedAt: string | null;
   lastErrorMessage: string | null;
   updatedAt: string;
+}
+
+export interface MetaPlatformDiagnostics {
+  platform: PlatformId;
+  status: string;
+  tokenType: string | null;
+  tokenExpiresAt: string | null;
+  tokenDaysRemaining: number | null;
+  tokenHasNoExpiry: boolean;
+  dataAccessExpiresAt: string | null;
+  dataAccessDaysRemaining: number | null;
+  grantedScopes: string[];
+  requiredScopes: string[];
+  missingScopes: string[];
+  metaAppIdMatch: 'match' | 'mismatch' | 'unknown';
+  pageTokenPresent: boolean;
+  userTokenPresent: boolean;
+  instagramAssetPresent: boolean;
+  redirectUriIsHttps: boolean;
+  lastValidatedAt: string | null;
+  lastRefreshAttemptAt: string | null;
+  lastRefreshResult: string | null;
+  action: 'none' | 'refresh_recommended' | 'reconnect_required';
+  actionReason: string;
 }
 
 export interface StorageStatusInfo {

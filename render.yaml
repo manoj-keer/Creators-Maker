@@ -20,6 +20,13 @@ services:
         value: "true"
       - key: SCHEDULER_INTERVAL_MS
         value: "5000"
+      # Optional token-lifecycle tuning (defaults are safe when unset):
+      # - key: TOKEN_LIFECYCLE_INTERVAL_MS
+      #   value: "21600000"
+      # - key: TOKEN_REFRESH_EXPIRY_THRESHOLD_DAYS
+      #   value: "7"
+      # - key: TOKEN_VALIDATION_STALE_HOURS
+      #   value: "24"
       - key: TRUST_PROXY_HOPS
         value: "1"
       - key: META_GRAPH_API_VERSION

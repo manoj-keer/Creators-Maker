@@ -26,6 +26,7 @@ import {
   storageService,
 } from '../services/storageService.ts';
 import { metaOAuthService } from '../services/metaOAuthService.ts';
+import { metaTokenLifecycleService } from '../services/metaTokenLifecycleService.ts';
 import {
   parseScheduledDateTimeInTimezone,
   PublishingError,
@@ -138,6 +139,12 @@ apiRouter.get('/health', async (_req: Request, res: Response) => {
       schedulerActive: config.schedulerEnabled && config.runMode !== 'web',
       runMode: config.runMode,
       supportedPlatforms: ['instagram', 'facebook'],
+    },
+    tokenLifecycle: {
+      enabled: config.tokenLifecycle.enabled && config.runMode !== 'web',
+      intervalMs: config.tokenLifecycle.intervalMs,
+      expiryThresholdDays: config.tokenLifecycle.expiryThresholdDays,
+      validationStaleHours: config.tokenLifecycle.validationStaleHours,
     },
     uptimeSeconds: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
@@ -1214,6 +1221,85 @@ apiRouter.get(
       return res.status(500).json({
         success: false,
         error: 'Failed to load connected platform status.',
+      });
+    }
+  }
+);
+
+// Safe token-lifecycle diagnostics (metadata only; never tokens/secrets).
+// ?live=true re-validates against Meta before reporting; default is stored state.
+apiRouter.get(
+  '/oauth/meta/diagnostics',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const live = req.query.live === 'true' || req.query.live === '1';
+      const report = await metaTokenLifecycleService.getConnectionDiagnostics(
+        req.workspace!.id,
+        { live }
+      );
+      return res.json({ success: true, ...report });
+    } catch (err) {
+      console.error('Meta diagnostics error:', err);
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to load Meta connection diagnostics.',
+      });
+    }
+  }
+);
+
+// Manual validate + refresh for one platform. Uses only officially-supported
+// refresh mechanisms and never overwrites a working token with a bad response.
+apiRouter.post(
+  '/oauth/meta/refresh',
+  requireAuth,
+  oauthRateLimiter,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const platform = req.body?.platform as string | undefined;
+      if (platform !== 'instagram' && platform !== 'facebook') {
+        return res.status(400).json({
+          success: false,
+          error: 'Platform must be either "instagram" or "facebook".',
+        });
+      }
+      const validation =
+        await metaTokenLifecycleService.validateConnection(
+          req.workspace!.id,
+          platform
+        );
+      let refresh: {
+        refreshed: boolean;
+        reason: string;
+        message: string;
+      } | null = null;
+      if (
+        validation.status === 'expiring_soon' ||
+        validation.status === 'expired'
+      ) {
+        refresh = await metaTokenLifecycleService.refreshConnection(
+          req.workspace!.id,
+          platform
+        );
+      }
+      const accounts = await dbRepository.listSocialAccounts(req.workspace!.id);
+      const account = accounts.find((a) => a.platform === platform);
+      return res.json({
+        success: true,
+        validation: {
+          status: validation.status,
+          detail: validation.detail,
+          requiresReconnect: validation.requiresReconnect,
+        },
+        refresh,
+        account: account ? toPublicSocialAccountDTO(account) : null,
+      });
+    } catch (err) {
+      console.error('Meta refresh error:', err);
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to validate/refresh the Meta connection.',
       });
     }
   }

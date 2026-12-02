@@ -231,6 +231,13 @@ export interface ConnectedSocialAccountRecord {
   encryptedUserAccessToken: string | null;
   encryptedPageAccessToken: string | null;
   tokenExpiresAt: string | null;
+  tokenType: string | null;
+  tokenIssuedAt: string | null;
+  dataAccessExpiresAt: string | null;
+  metaAppId: string | null;
+  lastValidatedAt: string | null;
+  lastRefreshAttemptAt: string | null;
+  lastRefreshResult: string | null;
   connectedAt: string | null;
   disconnectedAt: string | null;
   lastErrorMessage: string | null;
@@ -255,6 +262,13 @@ export interface PublicConnectedAccountDTO {
   }>;
   grantedScopes: string[];
   tokenExpiresAt: string | null;
+  tokenType: string | null;
+  tokenIssuedAt: string | null;
+  dataAccessExpiresAt: string | null;
+  metaAppId: string | null;
+  lastValidatedAt: string | null;
+  lastRefreshAttemptAt: string | null;
+  lastRefreshResult: string | null;
   connectedAt: string | null;
   disconnectedAt: string | null;
   lastErrorMessage: string | null;
@@ -588,6 +602,13 @@ export function toPublicSocialAccountDTO(
     })),
     grantedScopes: record.grantedScopes || [],
     tokenExpiresAt: record.tokenExpiresAt,
+    tokenType: record.tokenType ?? null,
+    tokenIssuedAt: record.tokenIssuedAt ?? null,
+    dataAccessExpiresAt: record.dataAccessExpiresAt ?? null,
+    metaAppId: record.metaAppId ?? null,
+    lastValidatedAt: record.lastValidatedAt ?? null,
+    lastRefreshAttemptAt: record.lastRefreshAttemptAt ?? null,
+    lastRefreshResult: record.lastRefreshResult ?? null,
     connectedAt: record.connectedAt,
     disconnectedAt: record.disconnectedAt,
     lastErrorMessage: record.lastErrorMessage,
@@ -2602,6 +2623,21 @@ export const dbRepository = {
         tokenExpiresAt: r.token_expires_at
           ? new Date(r.token_expires_at).toISOString()
           : null,
+        tokenType: r.token_type ?? null,
+        tokenIssuedAt: r.token_issued_at
+          ? new Date(r.token_issued_at).toISOString()
+          : null,
+        dataAccessExpiresAt: r.data_access_expires_at
+          ? new Date(r.data_access_expires_at).toISOString()
+          : null,
+        metaAppId: r.meta_app_id ?? null,
+        lastValidatedAt: r.last_validated_at
+          ? new Date(r.last_validated_at).toISOString()
+          : null,
+        lastRefreshAttemptAt: r.last_refresh_attempt_at
+          ? new Date(r.last_refresh_attempt_at).toISOString()
+          : null,
+        lastRefreshResult: r.last_refresh_result ?? null,
         connectedAt: r.connected_at
           ? new Date(r.connected_at).toISOString()
           : null,
@@ -2615,6 +2651,110 @@ export const dbRepository = {
 
     const store = loadLocalStore();
     return store.socialAccounts.filter((a) => a.workspaceId === workspaceId);
+  },
+
+  /**
+   * Lists every stored social connection across all workspaces for the
+   * background token-lifecycle sweep. Internal records (with encrypted
+   * tokens) are returned; callers must never expose secrets.
+   */
+  async listAllSocialAccountsForLifecycle(): Promise<
+    ConnectedSocialAccountRecord[]
+  > {
+    const pool = getPgPool();
+    if (pool) {
+      await ensurePgSchema();
+      const res = await pool.query(
+        `SELECT * FROM connected_social_accounts WHERE status IN ('connected', 'pending_page_selection', 'expired', 'error')`
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        workspaceId: r.workspace_id,
+        platform: r.platform,
+        status: r.status,
+        platformAccountId: r.platform_account_id,
+        accountName: r.account_name,
+        accountHandle: r.account_handle,
+        accountType: r.account_type,
+        selectedFacebookPageId: r.selected_facebook_page_id,
+        selectedFacebookPageName: r.selected_facebook_page_name,
+        availablePages: r.available_pages_json || [],
+        grantedScopes: r.granted_scopes || [],
+        encryptedUserAccessToken: r.encrypted_user_access_token,
+        encryptedPageAccessToken: r.encrypted_page_access_token,
+        tokenExpiresAt: r.token_expires_at
+          ? new Date(r.token_expires_at).toISOString()
+          : null,
+        tokenType: r.token_type ?? null,
+        tokenIssuedAt: r.token_issued_at
+          ? new Date(r.token_issued_at).toISOString()
+          : null,
+        dataAccessExpiresAt: r.data_access_expires_at
+          ? new Date(r.data_access_expires_at).toISOString()
+          : null,
+        metaAppId: r.meta_app_id ?? null,
+        lastValidatedAt: r.last_validated_at
+          ? new Date(r.last_validated_at).toISOString()
+          : null,
+        lastRefreshAttemptAt: r.last_refresh_attempt_at
+          ? new Date(r.last_refresh_attempt_at).toISOString()
+          : null,
+        lastRefreshResult: r.last_refresh_result ?? null,
+        connectedAt: r.connected_at
+          ? new Date(r.connected_at).toISOString()
+          : null,
+        disconnectedAt: r.disconnected_at
+          ? new Date(r.disconnected_at).toISOString()
+          : null,
+        lastErrorMessage: r.last_error_message,
+        updatedAt: new Date(r.updated_at).toISOString(),
+      }));
+    }
+
+    const store = loadLocalStore();
+    return store.socialAccounts.filter((a) =>
+      ['connected', 'pending_page_selection', 'expired', 'error'].includes(
+        a.status
+      )
+    );
+  },
+
+  /**
+   * Acquires the cross-instance token-lifecycle sweep lease. Returns an owner
+   * token when acquired, or null when another instance holds a fresh lease.
+   * Local-store mode is single-process, so it always grants the lease.
+   */
+  async acquireTokenLifecycleSweepLease(
+    ttlSeconds: number
+  ): Promise<string | null> {
+    const owner = `pid-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const pool = getPgPool();
+    if (!pool) return owner;
+    await ensurePgSchema();
+    const res = await pool.query(
+      `INSERT INTO token_lifecycle_sweep_lease (id, locked_at, locked_by)
+       VALUES (1, NOW(), $1)
+       ON CONFLICT (id) DO UPDATE SET
+         locked_at = NOW(), locked_by = EXCLUDED.locked_by
+       WHERE token_lifecycle_sweep_lease.locked_at < NOW() - ($2 || ' seconds')::interval
+       RETURNING locked_by`,
+      [owner, String(ttlSeconds)]
+    );
+    if (res.rowCount === 0) return null;
+    return owner;
+  },
+
+  async releaseTokenLifecycleSweepLease(owner: string): Promise<void> {
+    const pool = getPgPool();
+    if (!pool) return;
+    try {
+      await pool.query(
+        `UPDATE token_lifecycle_sweep_lease SET locked_at = '1970-01-01T00:00:00Z', locked_by = '' WHERE id = 1 AND locked_by = $1`,
+        [owner]
+      );
+    } catch {
+      // Best-effort: a stale lease expires via TTL anyway
+    }
   },
 
   async upsertSocialAccount(
@@ -2672,6 +2812,34 @@ export const dbRepository = {
         updates.encryptedPageAccessToken !== undefined
           ? updates.encryptedPageAccessToken
           : existing?.encryptedPageAccessToken ?? null,
+      tokenType:
+        updates.tokenType !== undefined
+          ? updates.tokenType
+          : existing?.tokenType ?? null,
+      tokenIssuedAt:
+        updates.tokenIssuedAt !== undefined
+          ? updates.tokenIssuedAt
+          : existing?.tokenIssuedAt ?? null,
+      dataAccessExpiresAt:
+        updates.dataAccessExpiresAt !== undefined
+          ? updates.dataAccessExpiresAt
+          : existing?.dataAccessExpiresAt ?? null,
+      metaAppId:
+        updates.metaAppId !== undefined
+          ? updates.metaAppId
+          : existing?.metaAppId ?? null,
+      lastValidatedAt:
+        updates.lastValidatedAt !== undefined
+          ? updates.lastValidatedAt
+          : existing?.lastValidatedAt ?? null,
+      lastRefreshAttemptAt:
+        updates.lastRefreshAttemptAt !== undefined
+          ? updates.lastRefreshAttemptAt
+          : existing?.lastRefreshAttemptAt ?? null,
+      lastRefreshResult:
+        updates.lastRefreshResult !== undefined
+          ? updates.lastRefreshResult
+          : existing?.lastRefreshResult ?? null,
       tokenExpiresAt:
         updates.tokenExpiresAt !== undefined
           ? updates.tokenExpiresAt
@@ -2699,9 +2867,11 @@ export const dbRepository = {
            id, workspace_id, platform, status, platform_account_id, account_name,
            account_handle, account_type, selected_facebook_page_id, selected_facebook_page_name,
            available_pages_json, granted_scopes, encrypted_user_access_token,
-           encrypted_page_access_token, token_expires_at, connected_at, disconnected_at,
+           encrypted_page_access_token, token_expires_at, token_type, token_issued_at,
+           data_access_expires_at, meta_app_id, last_validated_at, last_refresh_attempt_at,
+           last_refresh_result, connected_at, disconnected_at,
            last_error_message, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17,$18,NOW())
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,NOW())
          ON CONFLICT (workspace_id, platform) DO UPDATE SET
            status = EXCLUDED.status,
            platform_account_id = EXCLUDED.platform_account_id,
@@ -2715,6 +2885,13 @@ export const dbRepository = {
            encrypted_user_access_token = EXCLUDED.encrypted_user_access_token,
            encrypted_page_access_token = EXCLUDED.encrypted_page_access_token,
            token_expires_at = EXCLUDED.token_expires_at,
+           token_type = EXCLUDED.token_type,
+           token_issued_at = EXCLUDED.token_issued_at,
+           data_access_expires_at = EXCLUDED.data_access_expires_at,
+           meta_app_id = EXCLUDED.meta_app_id,
+           last_validated_at = EXCLUDED.last_validated_at,
+           last_refresh_attempt_at = EXCLUDED.last_refresh_attempt_at,
+           last_refresh_result = EXCLUDED.last_refresh_result,
            connected_at = EXCLUDED.connected_at,
            disconnected_at = EXCLUDED.disconnected_at,
            last_error_message = EXCLUDED.last_error_message,
@@ -2735,6 +2912,13 @@ export const dbRepository = {
           merged.encryptedUserAccessToken,
           merged.encryptedPageAccessToken,
           merged.tokenExpiresAt,
+          merged.tokenType,
+          merged.tokenIssuedAt,
+          merged.dataAccessExpiresAt,
+          merged.metaAppId,
+          merged.lastValidatedAt,
+          merged.lastRefreshAttemptAt,
+          merged.lastRefreshResult,
           merged.connectedAt,
           merged.disconnectedAt,
           merged.lastErrorMessage,
@@ -2774,6 +2958,13 @@ export const dbRepository = {
       encryptedUserAccessToken: null,
       encryptedPageAccessToken: null,
       tokenExpiresAt: null,
+      tokenType: null,
+      tokenIssuedAt: null,
+      dataAccessExpiresAt: null,
+      metaAppId: null,
+      lastValidatedAt: null,
+      lastRefreshAttemptAt: null,
+      lastRefreshResult: null,
       disconnectedAt: nowIso,
       lastErrorMessage: null,
     });
