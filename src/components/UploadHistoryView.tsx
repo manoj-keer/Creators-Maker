@@ -260,7 +260,7 @@ export const UploadHistoryView: React.FC<UploadHistoryViewProps> = ({
   return (
     <div className="space-y-8">
       {/* Header */}
-      <section className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 dark:border-zinc-800/80 sm:flex-row sm:items-end">
+      <section className="relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border border-zinc-200 bg-gradient-to-br from-violet-600/[0.07] via-white to-fuchsia-600/[0.05] p-6 dark:border-zinc-800/80 dark:from-violet-500/[0.10] dark:via-[#11131A] dark:to-fuchsia-500/[0.06] sm:flex-row sm:items-end">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span>Publishing Ledger</span>
@@ -384,7 +384,7 @@ export const UploadHistoryView: React.FC<UploadHistoryViewProps> = ({
       </section>
 
       {/* Records Table / Clean Empty State */}
-      <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]">
+      <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]">
         {/* Table Column Header Schema */}
         <div className="hidden border-b border-zinc-200 bg-zinc-50/70 px-6 py-3 text-xs font-medium text-zinc-500 dark:border-zinc-800/80 dark:bg-[#0E1016] dark:text-zinc-400 md:grid md:grid-cols-12 md:gap-4">
           <div className="col-span-4">Post &amp; Media</div>
@@ -743,7 +743,7 @@ export const UploadHistoryView: React.FC<UploadHistoryViewProps> = ({
       {/* Status Architecture Reference Card */}
       <section
         aria-labelledby="status-design-architecture-heading"
-        className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+        className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
       >
         <div className="flex flex-col justify-between gap-2 border-b border-zinc-100 pb-4 dark:border-zinc-800/60 sm:flex-row sm:items-center">
           <div>

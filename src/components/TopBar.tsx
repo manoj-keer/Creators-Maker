@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Menu, Plus, History } from 'lucide-react';
 import { NavSection } from '../types/workspace';
 
@@ -9,137 +9,122 @@ interface TopBarProps {
   workspaceName: string;
 }
 
-const SECTION_LABELS: Record<NavSection, string> = {
-  dashboard: 'Dashboard',
-  'create-post': 'Create Post',
-  'content-calendar': 'Content Calendar',
-  'media-library': 'Media Library',
-  'caption-templates': 'Caption Templates',
-  'upload-history': 'Upload History',
-  'connected-platforms': 'Connected Platforms',
-  settings: 'Settings',
+const SECTION_META: Record<NavSection, { label: string; hint: string }> = {
+  dashboard: { label: 'Dashboard', hint: 'Workspace overview & insights' },
+  'create-post': { label: 'Create Post', hint: 'Compose, preview & publish' },
+  'content-calendar': { label: 'Content Calendar', hint: 'Plan & reschedule' },
+  'media-library': { label: 'Media Library', hint: 'Uploads & assets' },
+  'caption-templates': { label: 'Caption Templates', hint: 'Reusable copy' },
+  'upload-history': { label: 'Upload History', hint: 'Queue & delivery logs' },
+  'connected-platforms': { label: 'Connected Platforms', hint: 'Accounts & health' },
+  settings: { label: 'Settings', hint: 'Workspace preferences' },
 };
 
-export const TopBar: React.FC<TopBarProps> = ({
+const QUICK_LINKS: Array<{ id: NavSection; label: string }> = [
+  { id: 'dashboard', label: 'Overview' },
+  { id: 'create-post', label: 'Studio Editor' },
+  { id: 'content-calendar', label: 'Calendar' },
+  { id: 'media-library', label: 'Media Library' },
+  { id: 'upload-history', label: 'Queue & Logs' },
+];
+
+const TopBarInner: React.FC<TopBarProps> = ({
   activeSection,
   onSelectSection,
   onOpenMobileMenu,
   workspaceName,
 }) => {
+  const meta = SECTION_META[activeSection];
+
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-8 border-b border-zinc-200 bg-white/90 px-4 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#0B0C10]/90 sm:px-8">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-zinc-200 bg-white/85 px-4 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-[#0B0C10]/85 sm:px-6">
       {/* Zone 1: Mobile Menu Trigger + Breadcrumb Context */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Open navigation menu"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100 lg:hidden"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100 lg:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>
 
-        <div className="flex items-center gap-2 text-sm min-w-0">
-          <button
-            type="button"
-            onClick={() => onSelectSection('dashboard')}
-            className="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors truncate max-w-[140px] sm:max-w-none cursor-pointer"
-          >
-            {workspaceName}
-          </button>
-          <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
-            /
-          </span>
-          <span className="font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap shrink-0">
-            {SECTION_LABELS[activeSection]}
-          </span>
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <button
+              type="button"
+              onClick={() => onSelectSection('dashboard')}
+              className="hidden max-w-[140px] truncate text-zinc-500 transition-colors hover:text-zinc-900 sm:block dark:text-zinc-400 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              {workspaceName}
+            </button>
+            <span
+              className="hidden text-zinc-300 sm:block dark:text-zinc-700"
+              aria-hidden="true"
+            >
+              /
+            </span>
+            <span className="shrink-0 font-display text-[15px] font-bold tracking-tight whitespace-nowrap text-zinc-900 dark:text-zinc-100">
+              {meta.label}
+            </span>
+          </div>
+          <p className="hidden truncate text-[11px] text-zinc-500 md:block dark:text-zinc-500">
+            {meta.hint}
+          </p>
         </div>
       </div>
 
       {/* Zone 2: Quick Workspace Section Links (Desktop) */}
       <nav
         aria-label="Quick section jump"
-        className="hidden xl:flex items-center gap-6 text-xs font-medium text-zinc-500 dark:text-zinc-400"
+        className="hidden items-center gap-1 text-xs font-medium text-zinc-500 xl:flex dark:text-zinc-400"
       >
-        <button
-          type="button"
-          onClick={() => onSelectSection('dashboard')}
-          className={`hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeSection === 'dashboard'
-              ? 'text-zinc-900 dark:text-zinc-100 underline underline-offset-4 decoration-violet-500'
-              : ''
-          }`}
-        >
-          Overview
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectSection('create-post')}
-          className={`hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeSection === 'create-post'
-              ? 'text-zinc-900 dark:text-zinc-100 underline underline-offset-4 decoration-violet-500'
-              : ''
-          }`}
-        >
-          Studio Editor
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectSection('content-calendar')}
-          className={`hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeSection === 'content-calendar'
-              ? 'text-zinc-900 dark:text-zinc-100 underline underline-offset-4 decoration-violet-500'
-              : ''
-          }`}
-        >
-          Calendar
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectSection('media-library')}
-          className={`hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeSection === 'media-library'
-              ? 'text-zinc-900 dark:text-zinc-100 underline underline-offset-4 decoration-violet-500'
-              : ''
-          }`}
-        >
-          Media Library
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectSection('upload-history')}
-          className={`hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeSection === 'upload-history'
-              ? 'text-zinc-900 dark:text-zinc-100 underline underline-offset-4 decoration-violet-500'
-              : ''
-          }`}
-        >
-          Queue &amp; Logs
-        </button>
+        {QUICK_LINKS.map((link) => {
+          const isActive = activeSection === link.id;
+          return (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => onSelectSection(link.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`shrink-0 rounded-lg px-3 py-2 whitespace-nowrap transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-violet-600/10 text-violet-700 dark:bg-violet-500/15 dark:text-violet-200'
+                  : 'hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+              }`}
+            >
+              {link.label}
+            </button>
+          );
+        })}
       </nav>
 
       {/* Zone 3: 1 Primary Action Button */}
-      <div className="flex items-center shrink-0">
+      <div className="flex shrink-0 items-center">
         {activeSection !== 'create-post' ? (
           <button
             type="button"
             onClick={() => onSelectSection('create-post')}
-            className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white shadow-xs transition-colors duration-150 hover:bg-violet-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 py-2.5 text-xs font-semibold whitespace-nowrap text-white shadow-md shadow-violet-600/25 transition-all duration-150 hover:shadow-lg hover:shadow-violet-600/30 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 cursor-pointer"
           >
-            <Plus className="h-4 w-4" />
-            <span>Create New Post</span>
+            <Plus className="h-4 w-4" strokeWidth={2.5} />
+            <span className="hidden sm:inline">Create New Post</span>
+            <span className="sm:hidden">Create</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={() => onSelectSection('upload-history')}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-2 text-xs font-medium text-zinc-700 transition-colors duration-150 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-xs font-medium whitespace-nowrap text-zinc-700 transition-colors duration-150 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
           >
             <History className="h-3.5 w-3.5" />
-            <span>View Upload History</span>
+            <span className="hidden sm:inline">View Upload History</span>
+            <span className="sm:hidden">History</span>
           </button>
         )}
       </div>
     </header>
   );
 };
+
+export const TopBar = memo(TopBarInner);

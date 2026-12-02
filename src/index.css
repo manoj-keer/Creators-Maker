@@ -23,6 +23,56 @@
   }
 }
 
+/* Studio motion + accessibility foundations (rebuild Phase 2).
+   Respects users who request reduced motion across every view. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+/* Honored when the workspace enables Settings > Reduced Motion. */
+.cm-reduced-motion,
+.cm-reduced-motion *,
+.cm-reduced-motion *::before,
+.cm-reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Consistent, visible keyboard focus for natively unfocused surfaces */
+:focus-visible {
+  outline: 2px solid rgb(139 92 246);
+  outline-offset: 2px;
+}
+
+/* Subtle entrance for view switches (disabled under reduced motion above) */
+@keyframes cm-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cm-view-enter {
+  animation: cm-view-enter 180ms ease-out;
+}
+
 /* Custom subtle scrollbars for studio workspace */
 ::-webkit-scrollbar {
   width: 6px;

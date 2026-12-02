@@ -3,13 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DashboardView } from './components/DashboardView';
 import { CreatePostView } from './components/CreatePostView';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { AuthScreen } from './components/AuthScreen';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { useHashRoute } from './hooks/useHashRoute';
 import {
   apiFetch,
   clearCachedCsrfToken,
@@ -38,6 +40,17 @@ const UploadHistoryView = lazy(() =>
     default: m.UploadHistoryView,
   }))
 );
+const SECTION_LABELS: Record<NavSection, string> = {
+  dashboard: 'Dashboard',
+  'create-post': 'Create Post',
+  'content-calendar': 'Content Calendar',
+  'media-library': 'Media Library',
+  'caption-templates': 'Caption Templates',
+  'upload-history': 'Upload History',
+  'connected-platforms': 'Connected Platforms',
+  settings: 'Settings',
+};
+
 const ConnectedPlatformsView = lazy(() =>
   import('./components/ConnectedPlatformsView').then((m) => ({
     default: m.ConnectedPlatformsView,
@@ -137,6 +150,10 @@ export default function App() {
     null
   );
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
+  // Lightweight hash routing: mirrors activeSection into #/section so views
+  // are deep-linkable and the browser back button navigates the studio.
+  useHashRoute(activeSection, setActiveSection);
 
   // Active Create Post Composer state
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
@@ -735,7 +752,7 @@ export default function App() {
     if (Array.isArray(data.notifications)) setNotifications(data.notifications);
   };
 
-  const handleResetComposer = () => {
+  const handleResetComposer = useCallback(() => {
     if (media?.previewUrl && media.previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(media.previewUrl);
     }
@@ -764,7 +781,7 @@ export default function App() {
     });
     setAutosaveStatus('idle');
     setLastAutosavedAt(null);
-  };
+  }, [media, settings.defaultPlatforms]);
 
   const handleLoadDraft = (draft: DraftPost) => {
     populateComposerFromDraft(draft);
@@ -1028,7 +1045,20 @@ export default function App() {
     await loadWorkspaceFromBackend();
   };
 
-  const handleLogout = async () => {
+  // Stable shell callbacks so the memoized Sidebar/TopBar do not re-render
+  // on every composer keystroke.
+  const handleOpenNotifications = useCallback(
+    () => setNotificationModalOpen(true),
+    []
+  );
+  const handleOpenMobileMenu = useCallback(() => setMobileMenuOpen(true), []);
+  const handleCloseMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+  const handleResetToDashboard = useCallback(
+    () => setActiveSection('dashboard'),
+    []
+  );
+
+  const handleLogout = useCallback(async () => {
     try {
       await apiFetch('/api/auth/logout', {
         method: 'POST',
@@ -1051,16 +1081,27 @@ export default function App() {
     setCaptionTemplates([]);
     setNotifications([]);
     handleResetComposer();
-  };
+  }, [media, handleResetComposer]);
+
+  const handleLogoutClick = useCallback(() => {
+    void handleLogout();
+  }, [handleLogout]);
 
   const activeDraftRecord = activeDraftId
     ? drafts.find((d) => d.id === activeDraftId) || null
     : null;
 
-  const scheduledDraftCount = drafts.filter(
-    (d) => d.status === 'scheduled' || (d.publishMode === 'scheduled' && d.scheduledDate)
-  ).length;
-  const unreadNotificationsCount = notifications.filter((n) => !n.isRead).length;
+  const scheduledDraftCount = useMemo(
+    () =>
+      drafts.filter(
+        (d) => d.status === 'scheduled' || (d.publishMode === 'scheduled' && d.scheduledDate)
+      ).length,
+    [drafts]
+  );
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
 
   if (isHydratingWorkspace && !currentUser) {
     return (
@@ -1087,7 +1128,11 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-[#0B0C10] dark:text-zinc-100">
+    <div
+      className={`flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-[#0B0C10] dark:text-zinc-100 ${
+        settings.reducedMotion ? 'cm-reduced-motion' : ''
+      }`}
+    >
       <a
         href="#studio-main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-violet-600 focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
@@ -1104,14 +1149,12 @@ export default function App() {
         mediaCount={mediaLibrary.length}
         templateCount={captionTemplates.length}
         unreadNotificationsCount={unreadNotificationsCount}
-        onOpenNotifications={() => setNotificationModalOpen(true)}
+        onOpenNotifications={handleOpenNotifications}
         settings={settings}
         currentUser={currentUser}
-        onLogout={() => {
-          void handleLogout();
-        }}
+        onLogout={handleLogoutClick}
         mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
+        onCloseMobile={handleCloseMobileMenu}
       />
 
       {/* Main Content Area */}
@@ -1119,13 +1162,14 @@ export default function App() {
         <TopBar
           activeSection={activeSection}
           onSelectSection={setActiveSection}
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenMobileMenu={handleOpenMobileMenu}
           workspaceName={settings.workspaceName}
         />
 
         <main
+          key={activeSection}
           id="studio-main-content"
-          className={`mx-auto w-full max-w-6xl flex-1 ${
+          className={`cm-view-enter mx-auto w-full max-w-6xl flex-1 ${
             settings.compactLayout
               ? 'px-4 py-6 sm:px-6'
               : 'px-4 py-8 sm:px-8 lg:py-10'
@@ -1171,76 +1215,84 @@ export default function App() {
           ) : null}
 
           {!isHydratingWorkspace && activeSection === 'dashboard' && (
-            <DashboardView
-              onSelectSection={setActiveSection}
-              drafts={drafts}
-              publishingJobs={publishingJobs}
-              activities={activities}
-              connectedAccounts={connectedAccounts}
-              mediaLibrary={mediaLibrary}
-              captionTemplates={captionTemplates}
-              notifications={notifications}
-              onOpenNotifications={() => setNotificationModalOpen(true)}
-              onLoadDraft={handleLoadDraft}
-              onDeleteDraft={handleDeleteDraft}
-              settings={settings}
-            />
+            <ErrorBoundary areaName="Dashboard" onReset={handleResetToDashboard}>
+              <DashboardView
+                onSelectSection={setActiveSection}
+                drafts={drafts}
+                publishingJobs={publishingJobs}
+                activities={activities}
+                connectedAccounts={connectedAccounts}
+                mediaLibrary={mediaLibrary}
+                captionTemplates={captionTemplates}
+                notifications={notifications}
+                onOpenNotifications={handleOpenNotifications}
+                onLoadDraft={handleLoadDraft}
+                onDeleteDraft={handleDeleteDraft}
+                settings={settings}
+              />
+            </ErrorBoundary>
           )}
 
           {!isHydratingWorkspace && activeSection === 'create-post' && (
-            <CreatePostView
-              media={media}
-              onChangeMedia={setMedia}
-              title={title}
-              onChangeTitle={setTitle}
-              internalNotes={internalNotes}
-              onChangeInternalNotes={setInternalNotes}
-              caption={caption}
-              onChangeCaption={setCaption}
-              firstComment={firstComment}
-              onChangeFirstComment={setFirstComment}
-              selectedPlatforms={selectedPlatforms}
-              onTogglePlatform={handleTogglePlatform}
-              publishMode={publishMode}
-              onChangePublishMode={setPublishMode}
-              scheduledDate={scheduledDate}
-              onChangeScheduledDate={setScheduledDate}
-              scheduledTime={scheduledTime}
-              onChangeScheduledTime={setScheduledTime}
-              onSaveDraft={async () => {
+            <ErrorBoundary areaName="Create Post" onReset={handleResetToDashboard}>
+                <CreatePostView
+                media={media}
+                onChangeMedia={setMedia}
+                title={title}
+                onChangeTitle={setTitle}
+                internalNotes={internalNotes}
+                onChangeInternalNotes={setInternalNotes}
+                caption={caption}
+                onChangeCaption={setCaption}
+                firstComment={firstComment}
+                onChangeFirstComment={setFirstComment}
+                selectedPlatforms={selectedPlatforms}
+                onTogglePlatform={handleTogglePlatform}
+                publishMode={publishMode}
+                onChangePublishMode={setPublishMode}
+                scheduledDate={scheduledDate}
+                onChangeScheduledDate={setScheduledDate}
+                scheduledTime={scheduledTime}
+                onChangeScheduledTime={setScheduledTime}
+                onSaveDraft={async () => {
                 await handleSaveDraft();
-              }}
-              onPublishOrSchedule={handlePublishOrSchedulePost}
-              onRetryJob={handleRetryPublishingJob}
-              onCancelScheduledDraft={handleCancelScheduledDraft}
-              onDeleteDraft={handleDeleteDraft}
-              onResetComposer={handleResetComposer}
-              onSelectSection={setActiveSection}
-              settings={settings}
-              activeDraftId={activeDraftId}
-              activeDraft={activeDraftRecord}
-              storageStatus={storageStatus}
-              metaOAuthConfig={metaOAuthConfig}
-              connectedAccounts={connectedAccounts}
-              autosaveStatus={autosaveStatus}
-              lastAutosavedAt={lastAutosavedAt}
-              onRetryAutosave={() => {
+                }}
+                onPublishOrSchedule={handlePublishOrSchedulePost}
+                onRetryJob={handleRetryPublishingJob}
+                onCancelScheduledDraft={handleCancelScheduledDraft}
+                onDeleteDraft={handleDeleteDraft}
+                onResetComposer={handleResetComposer}
+                onSelectSection={setActiveSection}
+                settings={settings}
+                activeDraftId={activeDraftId}
+                activeDraft={activeDraftRecord}
+                storageStatus={storageStatus}
+                metaOAuthConfig={metaOAuthConfig}
+                connectedAccounts={connectedAccounts}
+                autosaveStatus={autosaveStatus}
+                lastAutosavedAt={lastAutosavedAt}
+                onRetryAutosave={() => {
                 void performSaveDraft(true);
-              }}
-              mediaLibrary={mediaLibrary}
-              onSelectMediaFromLibrary={handleSelectMediaFromLibrary}
-              onMediaUploadedToLibrary={(updatedList) => {
+                }}
+                mediaLibrary={mediaLibrary}
+                onSelectMediaFromLibrary={handleSelectMediaFromLibrary}
+                onMediaUploadedToLibrary={(updatedList) => {
                 if (updatedList) {
                   setMediaLibrary(updatedList);
                 }
                 void loadWorkspaceFromBackend();
-              }}
-              captionTemplates={captionTemplates}
-              onInsertCaptionTemplate={handleInsertCaptionTemplate}
-              onSaveCurrentAsTemplate={handleCreateCaptionTemplate}
-            />
+                }}
+                captionTemplates={captionTemplates}
+                onInsertCaptionTemplate={handleInsertCaptionTemplate}
+                onSaveCurrentAsTemplate={handleCreateCaptionTemplate}
+                />
+            </ErrorBoundary>
           )}
 
+          <ErrorBoundary
+            areaName={SECTION_LABELS[activeSection]}
+            onReset={handleResetToDashboard}
+          >
           <Suspense
             fallback={
               <div
@@ -1451,6 +1503,7 @@ export default function App() {
               />
             )}
           </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 

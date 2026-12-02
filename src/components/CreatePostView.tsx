@@ -993,23 +993,25 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
   return (
     <div className="space-y-8">
       {/* Header */}
-      <section className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 dark:border-zinc-800/80 sm:flex-row sm:items-end">
+      <section className="relative overflow-hidden rounded-2xl border border-zinc-200 bg-gradient-to-br from-violet-600/[0.07] via-white to-fuchsia-600/[0.05] p-6 dark:border-zinc-800/80 dark:from-violet-500/[0.10] dark:via-[#11131A] dark:to-fuchsia-500/[0.06]">
+        <div aria-hidden="true" className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-violet-500/10 blur-3xl" />
+        <div className="relative flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span>Studio Composer</span>
             <span aria-hidden="true">·</span>
             {activeDraft?.status === 'scheduled' || hasActiveScheduledJobs ? (
-              <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-2 py-0.5 font-medium text-violet-400">
+              <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/15 px-2 py-0.5 font-medium text-violet-600 dark:text-violet-300">
                 <Calendar className="h-3 w-3" />
                 Scheduled Post ({scheduledDate || activeDraft?.scheduledDate})
               </span>
             ) : activeDraft?.status === 'published' ? (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-400">
+              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-600 dark:text-emerald-300">
                 <CheckCircle2 className="h-3 w-3" />
                 Published Post
               </span>
             ) : activeDraftId ? (
-              <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 font-medium text-zinc-300">
+              <span className="inline-flex items-center gap-1 rounded-md bg-zinc-200 px-2 py-0.5 font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                 Saved Draft
               </span>
             ) : (
@@ -1164,6 +1166,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
             </span>
           </button>
         </div>
+        </div>
       </section>
 
       {/* Main Two-Column Composer Layout */}
@@ -1173,7 +1176,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           {/* 1. Video & Image Upload & Preview Card */}
           <section
             aria-labelledby="media-upload-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
               <div>
@@ -1181,7 +1184,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                   id="media-upload-heading"
                   className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100"
                 >
-                  1. Media Asset (Video or Image)
+                  <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600 align-middle font-sans text-[11px] font-bold text-white shadow-sm shadow-violet-600/30">1</span> Media Asset (Video or Image)
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
                   Upload a file or select an existing asset from your Media Library
@@ -1451,7 +1454,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           {/* 2. Caption Input Card */}
           <section
             aria-labelledby="caption-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
               <div>
@@ -1460,7 +1463,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                   id="caption-heading"
                   className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100"
                 >
-                  2. Post Caption
+                  <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600 align-middle font-sans text-[11px] font-bold text-white shadow-sm shadow-violet-600/30">2</span> Post Caption
                 </label>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
                   Shared across selected platforms · Insert or save reusable Caption Templates
@@ -1575,7 +1578,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           {/* 3. Optional First Comment & Internal Studio Notes Card */}
           <section
             aria-labelledby="first-comment-notes-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A] space-y-6"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A] space-y-6"
           >
             {/* Optional First Comment */}
             <div>
@@ -1587,7 +1590,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                     className="flex items-center gap-2 font-display text-base font-semibold text-zinc-900 dark:text-zinc-100"
                   >
                     <MessageSquare className="h-4 w-4 text-violet-500" />
-                    <span>3. Optional First Comment</span>
+                    <span className="flex items-center"><span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600 align-middle font-sans text-[11px] font-bold text-white shadow-sm shadow-violet-600/30">3</span> Optional First Comment</span>
                   </label>
                   <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
                     Automatically posted as a follow-up comment after the main container publishes
@@ -1688,7 +1691,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           {/* 4. Platform Selection Cards */}
           <section
             aria-labelledby="platform-selection-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <div className="flex items-center justify-between pb-4">
               <div>
@@ -1696,7 +1699,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                   id="platform-selection-heading"
                   className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100"
                 >
-                  4. Target Platforms
+                  <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600 align-middle font-sans text-[11px] font-bold text-white shadow-sm shadow-violet-600/30">4</span> Target Platforms
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
                   Independent publishing per selected channel
@@ -1720,7 +1723,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                     aria-pressed={isSelected}
                     className={`flex w-full items-start justify-between gap-4 rounded-xl border p-4 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 cursor-pointer ${
                       isSelected
-                        ? 'border-violet-500 bg-violet-600/8 dark:border-violet-500 dark:bg-violet-500/12'
+                        ? 'border-violet-500 bg-gradient-to-br from-violet-600/15 to-fuchsia-600/10 ring-1 ring-violet-500/40 dark:border-violet-400 dark:from-violet-500/20 dark:to-fuchsia-500/10'
                         : 'border-zinc-200 bg-zinc-50/50 hover:border-zinc-300 dark:border-zinc-800 dark:bg-[#0D0F14] dark:hover:border-zinc-700'
                     }`}
                   >
@@ -1728,7 +1731,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                       <div
                         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${
                           isSelected
-                            ? 'border-violet-500/40 bg-violet-600 text-white'
+                            ? 'border-transparent bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-600/30'
                             : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
                         }`}
                       >
@@ -1776,7 +1779,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                     aria-pressed={isSelected}
                     className={`flex w-full items-start justify-between gap-4 rounded-xl border p-4 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 cursor-pointer ${
                       isSelected
-                        ? 'border-violet-500 bg-violet-600/8 dark:border-violet-500 dark:bg-violet-500/12'
+                        ? 'border-violet-500 bg-gradient-to-br from-violet-600/15 to-fuchsia-600/10 ring-1 ring-violet-500/40 dark:border-violet-400 dark:from-violet-500/20 dark:to-fuchsia-500/10'
                         : 'border-zinc-200 bg-zinc-50/50 hover:border-zinc-300 dark:border-zinc-800 dark:bg-[#0D0F14] dark:hover:border-zinc-700'
                     }`}
                   >
@@ -1784,7 +1787,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                       <div
                         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${
                           isSelected
-                            ? 'border-violet-500/40 bg-violet-600 text-white'
+                            ? 'border-transparent bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-600/30'
                             : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
                         }`}
                       >
@@ -1838,7 +1841,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           {/* 5. Schedule Post Interface */}
           <section
             aria-labelledby="schedule-post-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <div className="flex items-center justify-between pb-4">
               <div>
@@ -1846,7 +1849,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                   id="schedule-post-heading"
                   className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100"
                 >
-                  5. Publishing Timing &amp; Schedule
+                  <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600 align-middle font-sans text-[11px] font-bold text-white shadow-sm shadow-violet-600/30">5</span> Publishing Timing &amp; Schedule
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
                   Choose immediate dispatch or backend-scheduled execution ({settings.timezone})
@@ -1959,13 +1962,13 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           {/* 6. Pre-Flight Validation & Publish Control Card */}
           <section
             aria-labelledby="publish-readiness-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <h2
               id="publish-readiness-heading"
               className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100"
             >
-              6. Validation &amp; Publishing Engine
+              <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600 align-middle font-sans text-[11px] font-bold text-white shadow-sm shadow-violet-600/30">6</span> Validation &amp; Publishing Engine
             </h2>
             <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
               Pre-flight checklist and independent platform dispatch
@@ -2204,7 +2207,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                   type="button"
                   disabled={isSubmittingPublish}
                   onClick={handleInitiatePublishClick}
-                  className="flex w-full items-center justify-between rounded-xl bg-violet-600 px-4 py-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-violet-500 disabled:opacity-60 cursor-pointer"
+                  className="flex w-full items-center justify-between rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 py-3 text-xs font-semibold text-white shadow-md shadow-violet-600/25 transition-all hover:shadow-lg hover:shadow-violet-600/30 hover:brightness-110 disabled:opacity-60 cursor-pointer"
                 >
                   <span className="flex items-center gap-2">
                     {isSubmittingPublish ? (
@@ -2258,7 +2261,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleConfirmPublishSubmit()}
-                      className="flex-1 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 cursor-pointer"
+                      className="flex-1 rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-600 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-violet-600/25 hover:brightness-110 cursor-pointer"
                     >
                       {publishMode === 'scheduled'
                         ? 'Confirm Schedule'

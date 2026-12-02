@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useDialogA11y } from './Modal';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -111,6 +112,9 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
 
   // Selected entry for Post Details modal
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const entryDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeEntryDialog = useCallback(() => setSelectedEntryId(null), []);
+  useDialogA11y(selectedEntryId !== null, closeEntryDialog, entryDialogRef);
   const [isEditingSchedule, setIsEditingSchedule] = useState(false);
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
@@ -531,7 +535,7 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <section className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 dark:border-zinc-800/80 sm:flex-row sm:items-end">
+      <section className="relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border border-zinc-200 bg-gradient-to-br from-violet-600/[0.07] via-white to-fuchsia-600/[0.05] p-6 dark:border-zinc-800/80 dark:from-violet-500/[0.10] dark:via-[#11131A] dark:to-fuchsia-500/[0.06] sm:flex-row sm:items-end">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span>Publishing Schedule</span>
@@ -567,7 +571,7 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
       </section>
 
       {/* Calendar Controls Bar: Navigation + View Switcher + Filters */}
-      <section className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800/80 dark:bg-[#11131A] lg:flex-row lg:items-center">
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800/80 dark:bg-[#11131A] lg:flex-row lg:items-center">
         {/* Date Period Navigation */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 p-1 dark:border-zinc-800 dark:bg-[#0D0F14]">
@@ -711,7 +715,7 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
       {viewMode === 'month' && (
         <section
           aria-label="Monthly Content Calendar"
-          className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]"
+          className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]"
         >
           {/* Weekday Headers */}
           <div className="grid grid-cols-7 border-b border-zinc-200 bg-zinc-50/70 dark:border-zinc-800 dark:bg-[#0D0F14]">
@@ -805,7 +809,7 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
       {viewMode === 'week' && (
         <section
           aria-label="Weekly Content Calendar"
-          className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]"
+          className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]"
         >
           <div className="grid grid-cols-1 divide-y divide-zinc-200 dark:divide-zinc-800/70 md:grid-cols-7 md:divide-x md:divide-y-0">
             {weekDays.map((day) => {
@@ -903,7 +907,7 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
       {viewMode === 'list' && (
         <section
           aria-label="Chronological Schedule List"
-          className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+          className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
         >
           {filteredEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -1013,10 +1017,12 @@ export const ContentCalendarView: React.FC<ContentCalendarViewProps> = ({
           aria-modal="true"
           aria-labelledby="calendar-entry-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setSelectedEntryId(null)}
+          onClick={closeEntryDialog}
         >
           <div
-            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-[#11131A]"
+            ref={entryDialogRef}
+            tabIndex={-1}
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl outline-none dark:border-zinc-800 dark:bg-[#11131A]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-zinc-100 pb-4 dark:border-zinc-800">
