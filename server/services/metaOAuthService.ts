@@ -1,5 +1,9 @@
 import { createHmac } from 'node:crypto';
-import { getConfig, redactSensitiveText } from '../config/env.ts';
+import {
+  formatSanitizedMetaErrorDetail,
+  getConfig,
+  redactSensitiveText,
+} from '../config/env.ts';
 import {
   dbRepository,
   type DiscoveredFacebookPage,
@@ -306,14 +310,26 @@ export const metaOAuthService = {
         scopes?: string[];
         granular_scopes?: Array<{ scope?: string }>;
       };
-      error?: { message?: string; code?: number };
+      error?: {
+        message?: string;
+        code?: number;
+        error_subcode?: number;
+        type?: string;
+        error_user_title?: string;
+        error_user_msg?: string;
+      };
+      fbtrace_id?: string;
     };
     if (!debugRes.ok || !debugPayload.data) {
-      const metaDetail = debugPayload.error?.message
-        ? ` Meta error (code ${debugPayload.error.code ?? 'unknown'}): ${redactSensitiveText(debugPayload.error.message)}`
-        : '';
+      // D1: persist the full sanitized Meta detail (subcode, trace ID, user
+      // message, HTTP status) so production failures are diagnosable from
+      // the stored error alone. Only allowlisted fields, never secrets.
+      const metaDetail = formatSanitizedMetaErrorDetail(
+        debugRes.status,
+        debugPayload
+      );
       throw new Error(
-        `Meta could not validate the System User token. Confirm it was generated for this app and that META_APP_ID / META_APP_SECRET match the app that issued it.${metaDetail}`
+        `Meta could not validate the System User token. Confirm it was generated for this app and that META_APP_ID / META_APP_SECRET match the app that issued it. Meta error (${metaDetail}).`
       );
     }
     // The SUAT must belong to the configured app. A token generated for a
@@ -367,15 +383,24 @@ export const metaOAuthService = {
       username?: string;
       name?: string;
       account_type?: string;
-      error?: { message?: string; type?: string; code?: number };
+      error?: {
+        message?: string;
+        type?: string;
+        code?: number;
+        error_subcode?: number;
+        error_user_title?: string;
+        error_user_msg?: string;
+      };
+      fbtrace_id?: string;
     };
 
     if (!profileRes.ok || !profileData.id) {
-      const providerMessage = profileData.error?.message
-        ? redactSensitiveText(profileData.error.message)
+      // D1: previously only the message was kept (code/subcode/trace lost).
+      const providerDetail = profileData.error
+        ? formatSanitizedMetaErrorDetail(profileRes.status, profileData)
         : 'Meta could not verify the configured Instagram account.';
       throw new Error(
-        `Instagram account verification failed. Check the SUAT asset assignment, account ID, and instagram_basic permission. ${providerMessage}`
+        `Instagram account verification failed. Check the SUAT asset assignment, account ID, and instagram_basic permission. Meta said: ${providerDetail}`
       );
     }
 

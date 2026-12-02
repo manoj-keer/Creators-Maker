@@ -81,11 +81,11 @@ async function runMetaConnectionTests() {
           workspaceId: bundle.workspace.id,
           userEmail: 'owner@example.com',
         }),
-        /Meta error \(code 190\)/
+        /Meta error \(HTTP 400, code 190: Invalid OAuth access token\.\)/
       );
       globalThis.fetch = originalFetch;
       clearSuEnv();
-      console.log('✓ M2 passed: debug_token HTTP error surfaces Meta code 190');
+      console.log('✓ M2 passed: debug_token HTTP error surfaces HTTP status + code + message');
     }
 
     // ------------------------------------------------------------------
@@ -193,6 +193,109 @@ async function runMetaConnectionTests() {
       delete process.env.META_APP_SECRET;
       delete process.env.META_REDIRECT_URI;
       console.log('✓ M6 passed: redirectUriIsHttps exposed for Facebook dialog diagnosis');
+    }
+
+    // ------------------------------------------------------------------
+    // M7 (D1): debug_token failure persists subcode/type/trace/user-msg,
+    // never secrets
+    // ------------------------------------------------------------------
+    {
+      setupSuEnv();
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'API access blocked. access_token=LEAK_ATTEMPT_12345',
+              type: 'OAuthException',
+              code: 200,
+              error_subcode: 1234567,
+              error_user_title: 'Access blocked title',
+              error_user_msg: 'Ask an admin to grant access.',
+              fbtrace_id: 'TRACE_ABC_123',
+            },
+            fbtrace_id: 'TRACE_TOPLEVEL_999',
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+
+      await assert.rejects(
+        metaOAuthService.connectInstagramSystemUserAccount({
+          workspaceId: bundle.workspace.id,
+          userEmail: 'owner@example.com',
+        }),
+        /subcode 1234567/
+      );
+      const rows = await dbRepository.listSocialAccounts(bundle.workspace.id);
+      const ig = rows.find((a) => a.platform === 'instagram');
+      assert.ok(ig?.lastErrorMessage?.includes('HTTP 403'));
+      assert.ok(ig?.lastErrorMessage?.includes('code 200'));
+      assert.ok(ig?.lastErrorMessage?.includes('subcode 1234567'));
+      assert.ok(ig?.lastErrorMessage?.includes('type OAuthException'));
+      assert.ok(ig?.lastErrorMessage?.includes('trace TRACE_TOPLEVEL_999'));
+      assert.ok(
+        ig?.lastErrorMessage?.includes(
+          'Ask an admin to grant access.'
+        )
+      );
+      // Redaction: token-shaped content must never persist
+      assert.ok(!ig?.lastErrorMessage?.includes('LEAK_ATTEMPT_12345'));
+      assert.ok(!ig?.lastErrorMessage?.includes('mock_suat_token'));
+      assert.ok(!JSON.stringify(ig).includes(APP_SECRET));
+      globalThis.fetch = originalFetch;
+      clearSuEnv();
+      console.log('✓ M7 passed: SUAT debug failure captures subcode/trace/user-msg, redacts secrets');
+    }
+
+    // ------------------------------------------------------------------
+    // M8 (D1): profile-call failure includes code/subcode (was message-only)
+    // ------------------------------------------------------------------
+    {
+      setupSuEnv();
+      globalThis.fetch = (async (url: unknown) => {
+        const u = String(url);
+        if (u.includes('/debug_token')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                app_id: APP_ID,
+                type: 'SYSTEM_USER',
+                is_valid: true,
+                expires_at: 0,
+                scopes: ['instagram_basic', 'instagram_content_publish'],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'Unsupported get request.',
+              type: 'GraphMethodException',
+              code: 100,
+              error_subcode: 33,
+            },
+            fbtrace_id: 'TRACE_PROFILE_777',
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      await assert.rejects(
+        metaOAuthService.connectInstagramSystemUserAccount({
+          workspaceId: bundle.workspace.id,
+          userEmail: 'owner@example.com',
+        }),
+        /Instagram account verification failed/
+      );
+      const rows = await dbRepository.listSocialAccounts(bundle.workspace.id);
+      const ig = rows.find((a) => a.platform === 'instagram');
+      assert.ok(ig?.lastErrorMessage?.includes('code 100'));
+      assert.ok(ig?.lastErrorMessage?.includes('subcode 33'));
+      assert.ok(ig?.lastErrorMessage?.includes('trace TRACE_PROFILE_777'));
+      globalThis.fetch = originalFetch;
+      clearSuEnv();
+      console.log('✓ M8 passed: SUAT profile failure includes code + subcode + trace');
     }
 
     console.log('\n✅ ALL META CONNECTION REGRESSION TESTS PASSED!\n');

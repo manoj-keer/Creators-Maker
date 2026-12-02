@@ -26,7 +26,10 @@ import {
   storageService,
 } from '../services/storageService.ts';
 import { metaOAuthService } from '../services/metaOAuthService.ts';
-import { metaTokenLifecycleService } from '../services/metaTokenLifecycleService.ts';
+import {
+  getLastSweepSummaryForHealth,
+  metaTokenLifecycleService,
+} from '../services/metaTokenLifecycleService.ts';
 import {
   parseScheduledDateTimeInTimezone,
   PublishingError,
@@ -145,6 +148,7 @@ apiRouter.get('/health', async (_req: Request, res: Response) => {
       intervalMs: config.tokenLifecycle.intervalMs,
       expiryThresholdDays: config.tokenLifecycle.expiryThresholdDays,
       validationStaleHours: config.tokenLifecycle.validationStaleHours,
+      lastSweep: getLastSweepSummaryForHealth(),
     },
     uptimeSeconds: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),

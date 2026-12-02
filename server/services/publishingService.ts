@@ -121,7 +121,7 @@ export interface MetaGraphPublishingTransport {
  * Parses Meta Graph API error payloads and classifies rate limits, transient errors,
  * and permanent permission/validation errors without leaking tokens.
  */
-function parseMetaGraphApiError(
+export function parseMetaGraphApiError(
   httpStatus: number,
   data: Record<string, unknown>,
   fallbackMessage: string
@@ -138,6 +138,28 @@ function parseMetaGraphApiError(
   const rawMessage =
     typeof errObj?.message === 'string' ? errObj.message : fallbackMessage;
   const safeMessage = redactSensitiveText(rawMessage);
+  // D1: allowlisted forensic fields only (bounded + redacted). Persisted to
+  // the failed job's platformResponse for support/diagnosis; never secrets.
+  const errorType =
+    typeof errObj?.type === 'string' ? errObj.type.slice(0, 60) : null;
+  const traceId =
+    typeof data?.fbtrace_id === 'string'
+      ? data.fbtrace_id.slice(0, 80)
+      : typeof errObj?.fbtrace_id === 'string'
+        ? (errObj.fbtrace_id as string).slice(0, 80)
+        : null;
+  const userMsg =
+    typeof errObj?.error_user_msg === 'string'
+      ? redactSensitiveText(errObj.error_user_msg).slice(0, 300)
+      : null;
+  const forensicDetails = {
+    httpStatus,
+    code,
+    subcode,
+    errorType,
+    traceId,
+    userMsg,
+  };
 
   // Rate limit detection (Meta codes 4, 17, 32, 613, 80000-80008 or HTTP 429)
   const isRateLimit =
@@ -154,7 +176,7 @@ function parseMetaGraphApiError(
       message: `Meta API rate limit reached (code ${code || httpStatus}): ${safeMessage}`,
       isTemporary: true,
       retryEligible: true,
-      rawDetails: { httpStatus, code, subcode },
+      rawDetails: forensicDetails,
     });
   }
 
@@ -171,7 +193,7 @@ function parseMetaGraphApiError(
       message: `Meta authorization or permission error (code ${code || httpStatus}): ${safeMessage}`,
       isTemporary: false,
       retryEligible: false,
-      rawDetails: { httpStatus, code, subcode },
+      rawDetails: forensicDetails,
     });
   }
 
@@ -188,7 +210,7 @@ function parseMetaGraphApiError(
       message: `Temporary Meta Graph API error (code ${code || httpStatus}): ${safeMessage}`,
       isTemporary: true,
       retryEligible: true,
-      rawDetails: { httpStatus, code, subcode },
+      rawDetails: forensicDetails,
     });
   }
 
@@ -197,7 +219,7 @@ function parseMetaGraphApiError(
     message: `Meta Graph API error (code ${code || httpStatus}): ${safeMessage}`,
     isTemporary: false,
     retryEligible: true,
-    rawDetails: { httpStatus, code, subcode },
+    rawDetails: forensicDetails,
   });
 }
 
@@ -831,21 +853,28 @@ async function markAccountAuthFailure(params: {
   code: number;
   subcode: number;
   httpStatus: number;
+  traceId?: string | null;
 }): Promise<void> {
   const verdict = classifyPublishingAuthFailure({
     code: params.code,
     subcode: params.subcode,
     httpStatus: params.httpStatus,
   });
+  // D1: attach Meta's trace ID to the stored account message when present
+  // so support can correlate with Meta-side logs.
+  const messageWithTrace =
+    params.traceId && typeof params.traceId === 'string'
+      ? `${verdict.message} Meta trace: ${params.traceId.slice(0, 80)}.`
+      : verdict.message;
   try {
     await dbRepository.upsertSocialAccount(params.workspaceId, params.platform, {
       status: verdict.accountStatus,
-      lastErrorMessage: verdict.message,
+      lastErrorMessage: messageWithTrace,
     });
     await dbRepository.appendActivity(
       params.workspaceId,
       `${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} authorization failure during publishing`,
-      verdict.message.slice(0, 300),
+      messageWithTrace.slice(0, 300),
       'oauth_error'
     );
     await dbRepository.createNotification({
@@ -856,7 +885,7 @@ async function markAccountAuthFailure(params: {
         verdict.accountStatus === 'expired'
           ? `${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} token expired`
           : `${params.platform === 'instagram' ? 'Instagram' : 'Facebook'} permission issue`,
-      message: verdict.message,
+      message: messageWithTrace,
       platform: params.platform,
     });
   } catch {
@@ -1415,12 +1444,15 @@ export const publishingService = {
           typeof details.subcode === 'number' ? details.subcode : 0;
         const httpStatus =
           typeof details.httpStatus === 'number' ? details.httpStatus : 0;
+        const traceId =
+          typeof details.traceId === 'string' ? details.traceId : null;
         await markAccountAuthFailure({
           workspaceId: wksId,
           platform: initialJob.platform,
           code,
           subcode,
           httpStatus,
+          traceId,
         });
       }
 

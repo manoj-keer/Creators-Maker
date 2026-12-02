@@ -5,8 +5,11 @@ import { decryptTokenAtRest, encryptTokenAtRest } from '../services/cryptoServic
 import {
   classifyPublishingAuthFailure,
   classifyTokenHealth,
+  getLastSweepSummaryForHealth,
   metaTokenLifecycleService,
+  recordLifecycleSweepErrorForHealth,
 } from '../services/metaTokenLifecycleService.ts';
+import { parseMetaGraphApiError } from '../services/publishingService.ts';
 
 const APP_ID = '123456789012345';
 const APP_SECRET = 'lifecycle_test_secret';
@@ -661,6 +664,116 @@ async function runTokenLifecycleTests() {
       delete process.env.META_INSTAGRAM_OWNER_EMAIL;
       globalThis.fetch = originalFetch;
       console.log('✓ L14 passed: SUAT connect blocked over OAuth; allowed after explicit disconnect');
+    }
+
+    // ------------------------------------------------------------------
+    // L15 (D2): sweep runs record a health-safe summary (incl. skips)
+    // ------------------------------------------------------------------
+    {
+      metaTokenLifecycleService.__resetGuardsForTests();
+      assert.equal(getLastSweepSummaryForHealth(), null);
+      await dbRepository.upsertSocialAccount(wks, 'facebook', {
+        status: 'connected',
+        encryptedUserAccessToken: encryptTokenAtRest('user_token_L15'),
+        encryptedPageAccessToken: null,
+        tokenType: 'USER',
+        lastValidatedAt: new Date().toISOString(),
+        tokenExpiresAt: new Date(futureTs(50) * 1000).toISOString(),
+        lastRefreshAttemptAt: new Date().toISOString(),
+        lastRefreshResult: 'failed:seeded backoff for L15',
+      });
+      await dbRepository.upsertSocialAccount(wks, 'instagram', {
+        status: 'disconnected',
+        encryptedUserAccessToken: null,
+        encryptedPageAccessToken: null,
+      });
+      globalThis.fetch = (async () => {
+        throw new Error('no live Meta calls expected in L15');
+      }) as typeof fetch;
+      const summary = await metaTokenLifecycleService.runLifecycleSweep();
+      assert.ok(!summary.skipped);
+      const recorded = getLastSweepSummaryForHealth();
+      assert.ok(recorded);
+      assert.equal(recorded.checked, summary.checked);
+      assert.equal(recorded.skipped, null);
+      assert.equal(recorded.error, null);
+      assert.ok(!JSON.stringify(recorded).includes('user_token_L15'));
+      // Error recording path (tick-level failures)
+      recordLifecycleSweepErrorForHealth('boom TOKEN_SHOULD_NOT_APPEAR');
+      const errRecorded = getLastSweepSummaryForHealth();
+      assert.ok(errRecorded?.error?.includes('boom'));
+      globalThis.fetch = originalFetch;
+      metaTokenLifecycleService.__resetGuardsForTests();
+      assert.equal(getLastSweepSummaryForHealth(), null);
+      console.log('✓ L15 passed: sweep summary recorded for health; reset clears it');
+    }
+
+    // ------------------------------------------------------------------
+    // L16 (D1): lifecycle validation surfaces sanitized debug detail
+    // ------------------------------------------------------------------
+    {
+      await dbRepository.upsertSocialAccount(wks, 'facebook', {
+        status: 'connected',
+        encryptedUserAccessToken: encryptTokenAtRest('user_token_L16'),
+        encryptedPageAccessToken: null,
+        tokenType: 'USER',
+        lastErrorMessage: null,
+        lastValidatedAt: null,
+      });
+      globalThis.fetch = (async () =>
+        jsonResponse(
+          {
+            error: {
+              message: 'Invalid OAuth access token.',
+              type: 'OAuthException',
+              code: 190,
+              error_subcode: 460,
+            },
+            fbtrace_id: 'TRACE_L16_ABC',
+          },
+          400
+        )) as typeof fetch;
+      const result = await metaTokenLifecycleService.validateConnection(wks, 'facebook');
+      assert.equal(result.status, 'invalid_revoked');
+      assert.ok(result.detail.includes('subcode 460'));
+      assert.ok(result.detail.includes('trace TRACE_L16_ABC'));
+      const rows = await dbRepository.listSocialAccounts(wks);
+      const fb = rows.find((a) => a.platform === 'facebook')!;
+      assert.equal(fb.status, 'error');
+      assert.ok(fb.lastErrorMessage?.includes('subcode 460'));
+      assert.ok(!JSON.stringify(result).includes('user_token_L16'));
+      globalThis.fetch = originalFetch;
+      console.log('✓ L16 passed: validation verdict carries sanitized subcode + trace');
+    }
+
+    // ------------------------------------------------------------------
+    // L17 (D1): publish parser captures trace/type/user-msg, redacts secrets
+    // ------------------------------------------------------------------
+    {
+      const err = parseMetaGraphApiError(
+        400,
+        {
+          error: {
+            message: 'Invalid OAuth access token. token=HUNTER2_LEAK',
+            type: 'OAuthException',
+            code: 190,
+            error_subcode: 459,
+            error_user_msg: 'Please reconnect your account.',
+          },
+          fbtrace_id: 'TRACE_L17_XYZ',
+        },
+        'fallback'
+      );
+      assert.equal(err.errorCode, 'META_PERMISSION_OR_TOKEN_ERROR');
+      const details = err.rawDetails as Record<string, unknown>;
+      assert.equal(details.code, 190);
+      assert.equal(details.subcode, 459);
+      assert.equal(details.traceId, 'TRACE_L17_XYZ');
+      assert.equal(details.errorType, 'OAuthException');
+      assert.equal(details.userMsg, 'Please reconnect your account.');
+      assert.ok(!err.message.includes('HUNTER2_LEAK'));
+      assert.ok(err.message.includes('[REDACTED]'));
+      console.log('✓ L17 passed: publish error forensics captured + redacted');
     }
   } finally {
     globalThis.fetch = originalFetch;
