@@ -76,6 +76,7 @@ export const metaOAuthService = {
       hasFacebookConfigId: Boolean(meta.facebookConfigId),
       hasInstagramConfigId: Boolean(meta.instagramConfigId),
       hasInstagramSystemUserConfig: meta.hasInstagramSystemUserConfig,
+      redirectUriIsHttps: meta.redirectUri.startsWith('https://'),
       facebookAuthMode: (meta.facebookConfigId
         ? 'facebook_login_for_business'
         : 'classic_facebook_login') as MetaAuthMode,
@@ -254,28 +255,55 @@ export const metaOAuthService = {
       `https://graph.facebook.com/${meta.graphApiVersion}/debug_token`
     );
     debugUrl.searchParams.set('input_token', accessToken);
+    // Meta documents the app access token as an `access_token` query parameter
+    // for /debug_token. Send it there (Bearer app tokens are not documented
+    // for this endpoint and can be rejected).
     const appAccessToken = `${meta.appId}|${meta.appSecret}`;
+    debugUrl.searchParams.set('access_token', appAccessToken);
     const debugRes = await fetch(debugUrl.toString(), {
-      headers: { Authorization: `Bearer ${appAccessToken}` },
       signal: AbortSignal.timeout(META_GRAPH_TIMEOUT_MS),
     });
     const debugPayload = (await debugRes.json().catch(() => ({}))) as {
       data?: {
+        app_id?: string;
         is_valid?: boolean;
         expires_at?: number;
         scopes?: string[];
+        granular_scopes?: Array<{ scope?: string }>;
       };
-      error?: { message?: string };
+      error?: { message?: string; code?: number };
     };
     if (!debugRes.ok || !debugPayload.data) {
+      const metaDetail = debugPayload.error?.message
+        ? ` Meta error (code ${debugPayload.error.code ?? 'unknown'}): ${redactSensitiveText(debugPayload.error.message)}`
+        : '';
       throw new Error(
-        'Meta could not validate the System User token. Confirm it was generated for this app and try again.'
+        `Meta could not validate the System User token. Confirm it was generated for this app and that META_APP_ID / META_APP_SECRET match the app that issued it.${metaDetail}`
+      );
+    }
+    // The SUAT must belong to the configured app. A token generated for a
+    // different app validates as a token but is unusable for this app.
+    if (
+      debugPayload.data.app_id &&
+      String(debugPayload.data.app_id) !== String(meta.appId)
+    ) {
+      throw new Error(
+        'The configured System User token was generated for a different Meta app than META_APP_ID. Generate a new SUAT for this app and update META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN.'
       );
     }
     if (debugPayload.data.is_valid === false) {
       throw new Error('The configured Meta System User token is invalid or revoked.');
     }
-    const grantedScopes = debugPayload.data.scopes || [];
+    // SUAT permissions may be reported via legacy `scopes` or
+    // `granular_scopes`; accept either.
+    const grantedScopes = Array.from(
+      new Set([
+        ...(debugPayload.data.scopes || []),
+        ...((debugPayload.data.granular_scopes || [])
+          .map((g) => g.scope)
+          .filter((scope): scope is string => Boolean(scope))),
+      ])
+    );
     const requiredScopes = [
       'instagram_basic',
       'instagram_content_publish',

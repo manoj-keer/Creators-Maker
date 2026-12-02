@@ -240,6 +240,7 @@ export interface MetaOAuthConfigInfo {
   instagramScopes: string[];
   hasFacebookConfigId?: boolean;
   hasInstagramConfigId?: boolean;
+  redirectUriIsHttps?: boolean;
   facebookAuthMode?: 'facebook_login_for_business' | 'classic_facebook_login';
   instagramAuthMode?: 'facebook_login_for_business' | 'classic_facebook_login';
 }

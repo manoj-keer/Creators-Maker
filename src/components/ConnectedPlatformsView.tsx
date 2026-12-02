@@ -219,6 +219,20 @@ export const ConnectedPlatformsView: React.FC<ConnectedPlatformsViewProps> = ({
         return;
       }
 
+      // Surface the exact OAuth configuration so a Meta dialog error such as
+      // "Facebook Login is currently unavailable for this app" can be
+      // diagnosed (app mode/roles, config_id, redirect URI) without guessing.
+      const authModeLabel =
+        data.authMode === 'facebook_login_for_business'
+          ? 'Facebook Login for Business (config_id)'
+          : 'Standard OAuth Scope Flow';
+      setFeedbackBanner({
+        tone: 'info',
+        title: 'Meta authorization dialog opened',
+        message: `Mode: ${authModeLabel}. If Meta reports "Facebook Login is currently unavailable for this app", verify in the Meta Developer Dashboard: app is in Live mode (or your user has an app role), the config_id (if used) belongs to this app and includes pages_show_list / pages_manage_posts, and the redirect URI below is registered exactly.`,
+        redirectUri: data.redirectUri,
+      });
+
       // Open the official Meta authorization endpoint directly in popup
       const popup = window.open(
         data.authorizationUrl,

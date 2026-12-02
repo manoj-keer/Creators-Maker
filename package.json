@@ -13,14 +13,15 @@
     "preview": "vite preview",
     "db:migrate": "tsx server/db/migrate.ts",
     "db:migrate:dry-run": "tsx server/db/migrate.ts --dry-run",
-    "test": "tsx server/tests/phase4.test.ts && tsx server/tests/productionAudit.test.ts && tsx server/tests/productionFixes.test.ts && tsx server/tests/tokenEncryption.test.ts",
+    "test": "tsx server/tests/phase4.test.ts && tsx server/tests/productionAudit.test.ts && tsx server/tests/productionFixes.test.ts && tsx server/tests/tokenEncryption.test.ts && tsx server/tests/metaConnection.test.ts",
     "test:audit": "tsx server/tests/productionAudit.test.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:fixes": "tsx server/tests/productionFixes.test.ts",
     "db:rotate-token-key": "tsx server/db/rotateTokenEncryptionKey.ts",
     "db:rotate-token-key:dry-run": "tsx server/db/rotateTokenEncryptionKey.ts --dry-run",
-    "test:token-encryption": "tsx server/tests/tokenEncryption.test.ts"
+    "test:token-encryption": "tsx server/tests/tokenEncryption.test.ts",
+    "test:meta-connection": "tsx server/tests/metaConnection.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
