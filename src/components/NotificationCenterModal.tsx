@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useDialogA11y } from './Modal';
 import {
   Bell,
   X,
@@ -37,6 +38,8 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   onNavigate,
 }) => {
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y(isOpen, onClose, dialogRef);
 
   if (!isOpen) return null;
 
@@ -100,8 +103,19 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
-      <div className="bg-zinc-900 border-l border-zinc-800 w-full max-w-md h-full flex flex-col shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Workspace Notifications"
+      className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex justify-end"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-zinc-900 border-l border-zinc-800 w-full max-w-md h-full flex flex-col shadow-2xl outline-none"
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -114,7 +128,9 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close notifications"
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

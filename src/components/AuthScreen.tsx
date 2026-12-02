@@ -126,7 +126,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <div className="mx-auto w-full max-w-md">
         {/* Brand Identity Header */}
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-violet-600 text-white shadow-md shadow-violet-600/20">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 via-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-600/25">
             <Clapperboard className="h-6 w-6" />
           </div>
           <h1 className="mt-4 font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
@@ -309,7 +309,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-violet-500 disabled:opacity-50 cursor-pointer"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-violet-600/25 transition-all hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               <span>
                 {isSubmitting

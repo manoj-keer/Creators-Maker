@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useDialogA11y } from './Modal';
 import {
   Search,
   Upload,
@@ -76,6 +77,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [kindFilter, setKindFilter] = useState<'all' | MediaKind>('all');
   const [selectedPreviewItem, setSelectedPreviewItem] =
     useState<MediaLibraryItemDTO | null>(null);
+  const previewDialogRef = useRef<HTMLDivElement | null>(null);
+  const closePreviewDialog = useCallback(() => setSelectedPreviewItem(null), []);
+  useDialogA11y(selectedPreviewItem !== null, closePreviewDialog, previewDialogRef);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -220,7 +224,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <section className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 dark:border-zinc-800/80 sm:flex-row sm:items-end">
+      <section className="relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border border-zinc-200 bg-gradient-to-br from-violet-600/[0.07] via-white to-fuchsia-600/[0.05] p-6 dark:border-zinc-800/80 dark:from-violet-500/[0.10] dark:via-[#11131A] dark:to-fuchsia-500/[0.06] sm:flex-row sm:items-end">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span>Centralized Asset Repository</span>
@@ -312,7 +316,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       )}
 
       {/* Search, Filter & View Mode Toolbar */}
-      <section className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800/80 dark:bg-[#11131A] sm:flex-row sm:items-center">
+      <section className="flex flex-col justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800/80 dark:bg-[#11131A] sm:flex-row sm:items-center">
         <div className="relative flex-1 max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
           <input
@@ -392,7 +396,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
       {/* Empty State */}
       {filteredMedia.length === 0 ? (
-        <section className="flex flex-col items-center justify-center rounded-xl border border-zinc-200 bg-white py-16 px-6 text-center dark:border-zinc-800/80 dark:bg-[#11131A]">
+        <section className="flex flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-white py-16 px-6 text-center dark:border-zinc-800/80 dark:bg-[#11131A]">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-500">
             <Film className="h-5 w-5" />
           </div>
@@ -428,7 +432,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             return (
               <div
                 key={item.id}
-                className="flex flex-col justify-between overflow-hidden rounded-xl border border-zinc-200 bg-white transition-colors hover:border-zinc-300 dark:border-zinc-800/80 dark:bg-[#11131A] dark:hover:border-zinc-700"
+                className="flex flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200 bg-white transition-colors hover:border-zinc-300 dark:border-zinc-800/80 dark:bg-[#11131A] dark:hover:border-zinc-700"
               >
                 <div>
                   {/* Thumbnail / Preview Area */}
@@ -591,7 +595,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         /* LIST VIEW */
         <section
           aria-label="Media assets list"
-          className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]"
+          className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#11131A]"
         >
           <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
             {filteredMedia.map((item) => {
@@ -711,10 +715,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           aria-modal="true"
           aria-labelledby="media-preview-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-          onClick={() => setSelectedPreviewItem(null)}
+          onClick={closePreviewDialog}
         >
           <div
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-[#11131A]"
+            ref={previewDialogRef}
+            tabIndex={-1}
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl outline-none dark:border-zinc-800 dark:bg-[#11131A]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-zinc-100 pb-4 dark:border-zinc-800">

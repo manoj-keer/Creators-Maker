@@ -46,6 +46,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [creatorHandleInput, setCreatorHandleInput] = useState(
     settings.creatorHandle
   );
+  const [subtitleInput, setSubtitleInput] = useState(
+    settings.workspaceSubtitle
+  );
   const [timezoneInput, setTimezoneInput] = useState(settings.timezone);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -53,8 +56,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setWorkspaceNameInput(settings.workspaceName);
     setCreatorHandleInput(settings.creatorHandle);
+    setSubtitleInput(settings.workspaceSubtitle);
     setTimezoneInput(settings.timezone);
-  }, [settings.workspaceName, settings.creatorHandle, settings.timezone]);
+  }, [settings.workspaceName, settings.creatorHandle, settings.workspaceSubtitle, settings.timezone]);
 
   // Account Registration / Login state
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -87,13 +91,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault();
     const cleanedName = workspaceNameInput.trim() || 'CM Studio';
     const cleanedHandle = creatorHandleInput.trim() || '@creator';
+    const cleanedSubtitle = subtitleInput.trim().slice(0, 80);
 
     setWorkspaceNameInput(cleanedName);
     setCreatorHandleInput(cleanedHandle);
+    setSubtitleInput(cleanedSubtitle);
 
     await onUpdateSettings({
       ...settings,
       workspaceName: cleanedName,
+      workspaceSubtitle: cleanedSubtitle,
       creatorHandle: cleanedHandle,
       timezone: timezoneInput,
     });
@@ -163,7 +170,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="space-y-8">
       {/* Header */}
-      <section className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 dark:border-zinc-800/80 sm:flex-row sm:items-end">
+      <section className="relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border border-zinc-200 bg-gradient-to-br from-violet-600/[0.07] via-white to-fuchsia-600/[0.05] p-6 dark:border-zinc-800/80 dark:from-violet-500/[0.10] dark:via-[#11131A] dark:to-fuchsia-500/[0.06] sm:flex-row sm:items-end">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span>Studio Configuration</span>
@@ -192,7 +199,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* 1. Appearance Preference */}
           <section
             aria-labelledby="appearance-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <h2
               id="appearance-heading"
@@ -237,7 +244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* 2. Basic Interface Preferences */}
           <section
             aria-labelledby="interface-prefs-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <h2
               id="interface-prefs-heading"
@@ -322,6 +329,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
 
+              {/* Toggle: Reduced Motion */}
+              <div className="flex items-center justify-between gap-4 py-3.5">
+                <div>
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Reduced Motion
+                  </p>
+                  <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                    Disable interface animations and transitions across the studio
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.reducedMotion}
+                  onClick={() =>
+                    void onUpdateSettings({
+                      ...settings,
+                      reducedMotion: !settings.reducedMotion,
+                    })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-150 ${
+                    settings.reducedMotion
+                      ? 'bg-violet-600'
+                      : 'bg-zinc-300 dark:bg-zinc-700'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition duration-150 ${
+                      settings.reducedMotion
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
               {/* Toggle 3: Default Target Platforms for New Posts */}
               <div className="py-3.5">
                 <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -365,7 +408,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* 3. Workspace Information */}
           <section
             aria-labelledby="workspace-info-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <h2
               id="workspace-info-heading"
@@ -397,6 +440,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   placeholder="CM Studio"
                   className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3.5 py-2 text-xs text-zinc-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-[#0D0F14] dark:text-zinc-100"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="workspace-subtitle-input"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  Workspace Tagline
+                </label>
+                <input
+                  id="workspace-subtitle-input"
+                  type="text"
+                  value={subtitleInput}
+                  onChange={(e) => setSubtitleInput(e.target.value)}
+                  maxLength={80}
+                  placeholder="e.g. Weekly reels & product launches"
+                  className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3.5 py-2 text-xs text-zinc-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-[#0D0F14] dark:text-zinc-100"
+                />
+                <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Shown under your workspace name in the sidebar.
+                </p>
               </div>
 
               <div>
@@ -454,7 +518,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* 4. Studio Account & HTTP-Only Session Security */}
           <section
             aria-labelledby="studio-auth-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -612,7 +676,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* 5. Database Workspace Reset */}
           <section
             aria-labelledby="workspace-reset-heading"
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
+            className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800/80 dark:bg-[#11131A]"
           >
             <h2
               id="workspace-reset-heading"

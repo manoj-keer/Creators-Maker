@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useDialogA11y } from './Modal';
 import {
   X,
   Instagram,
@@ -44,6 +45,9 @@ export const PostPreviewModal: React.FC<PostPreviewModalProps> = ({
   creatorHandle,
   workspaceName,
 }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y(isOpen, onClose, dialogRef);
+
   const [previewPlatform, setPreviewPlatform] = useState<PlatformId>(
     platforms.includes('instagram')
       ? 'instagram'
@@ -65,7 +69,9 @@ export const PostPreviewModal: React.FC<PostPreviewModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#11131A]"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl outline-none dark:border-zinc-800 dark:bg-[#11131A]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -301,7 +307,7 @@ export const PostPreviewModal: React.FC<PostPreviewModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500 whitespace-nowrap shrink-0"
+                className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 py-2 text-xs font-medium text-white shadow-sm shadow-violet-600/25 hover:brightness-110 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Return to Editor
               </button>
