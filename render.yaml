@@ -36,6 +36,8 @@ services:
         sync: false
       - key: TOKEN_ENCRYPTION_KEY
         sync: false
+      - key: TOKEN_ENCRYPTION_KEY_PREVIOUS
+        sync: false
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY
@@ -51,6 +53,12 @@ services:
       - key: META_FACEBOOK_CONFIG_ID
         sync: false
       - key: META_INSTAGRAM_CONFIG_ID
+        sync: false
+      - key: META_INSTAGRAM_SYSTEM_USER_ACCESS_TOKEN
+        sync: false
+      - key: META_INSTAGRAM_ACCOUNT_ID
+        sync: false
+      - key: META_INSTAGRAM_OWNER_EMAIL
         sync: false
 
   # Optional: When horizontally scaling the Web API to > 1 replica, set RUN_MODE=web on

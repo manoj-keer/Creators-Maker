@@ -1335,6 +1335,20 @@ export const publishingService = {
         platformResponse: pubErr.rawDetails || initialJob.platformResponse,
       });
 
+      // If stored credentials cannot be decrypted with the current key, mark
+      // the account as needing reconnection so the UI prompts the user.
+      // Best-effort: never mask the original publishing error.
+      if (pubErr.errorCode === 'TOKEN_DECRYPTION_FAILED') {
+        try {
+          await dbRepository.upsertSocialAccount(wksId, initialJob.platform, {
+            status: 'error',
+            lastErrorMessage: safeErrorMsg,
+          });
+        } catch {
+          // Ignore account-status update failures
+        }
+      }
+
       if (initialJob.draftId) {
         await dbRepository.syncDraftStatusFromJobs(initialJob.draftId, wksId);
       }

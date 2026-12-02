@@ -15,7 +15,10 @@ import {
   apiRouter,
   handleMetaOAuthCallbackHttp,
 } from './server/routes/apiRouter.ts';
-import { redactSensitiveLogText } from './server/services/cryptoService.ts';
+import {
+  probeTokenEncryption,
+  redactSensitiveLogText,
+} from './server/services/cryptoService.ts';
 import { publishingService } from './server/services/publishingService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -311,6 +314,18 @@ async function startServer() {
     }
     throw new Error(
       `Production startup aborted due to ${validation.errors.length} invalid configuration setting(s).`
+    );
+  }
+
+  // Verify the configured TOKEN_ENCRYPTION_KEY can actually encrypt/decrypt.
+  // This catches a missing/invalid key at startup instead of at publish time.
+  // Never logs key material.
+  if (!probeTokenEncryption()) {
+    console.error(
+      '[Config Error] TOKEN_ENCRYPTION_KEY failed the startup encryption probe. Set a stable TOKEN_ENCRYPTION_KEY (at least 32 characters) in the backend environment and restart.'
+    );
+    throw new Error(
+      'Startup aborted: TOKEN_ENCRYPTION_KEY failed the encryption probe. Set a stable TOKEN_ENCRYPTION_KEY in the backend environment.'
     );
   }
 

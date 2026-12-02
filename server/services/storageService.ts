@@ -35,7 +35,7 @@ const ALLOWED_IMAGE_MIMES = new Set([
 
 const MAX_VIDEO_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB
 const MAX_IMAGE_SIZE_BYTES = 30 * 1024 * 1024; // 30 MB
-const CLOUDINARY_TIMEOUT_MS = 30000;
+const CLOUDINARY_TIMEOUT_MS = 120000;
 
 function sanitizeWorkspaceFolderSegment(workspaceId: string): string {
   return workspaceId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'default';
@@ -105,6 +105,14 @@ export interface StorageProvider {
 const LOCAL_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads_dev');
 
 /**
+ * Normalizes a browser-reported MIME type for allowlist comparison.
+ * Strips parameters such as `;codecs=vp9` (MediaRecorder WebM) and trims whitespace.
+ */
+export function normalizeMimeType(rawMime: string): string {
+  return (rawMime || '').split(';')[0].trim().toLowerCase();
+}
+
+/**
  * Validates file extension, MIME type, and file size on the server.
  */
 export function validateMediaOnServer(
@@ -116,7 +124,7 @@ export function validateMediaOnServer(
   }
 
   const ext = path.extname(filename).toLowerCase();
-  const mime = (input.mimeType || '').trim().toLowerCase();
+  const mime = normalizeMimeType(input.mimeType || '');
 
   const isVideoExt = ALLOWED_VIDEO_EXTENSIONS.has(ext);
   const isImageExt = ALLOWED_IMAGE_EXTENSIONS.has(ext);
@@ -130,14 +138,19 @@ export function validateMediaOnServer(
     };
   }
 
-  if (isVideoExt && !isVideoMime) {
+  // Browsers inconsistently report MIME types (e.g. empty string for some
+  // .mov/.webm files, or `video/webm;codecs=vp9` from MediaRecorder).
+  // When the MIME is empty, the allowlisted extension is authoritative and
+  // Cloudinary validates the actual content on upload. When a MIME is
+  // present, it must match the extension family.
+  if (isVideoExt && mime !== '' && !isVideoMime) {
     return {
       valid: false,
       error: `Invalid MIME type "${mime}" for video extension "${ext}".`,
     };
   }
 
-  if (isImageExt && !isImageMime) {
+  if (isImageExt && mime !== '' && !isImageMime) {
     return {
       valid: false,
       error: `Invalid MIME type "${mime}" for image extension "${ext}".`,
