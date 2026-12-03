@@ -1,22 +1,29 @@
 /**
- * Production mount helper for the isolated YouTube router.
+ * Mount helper for the isolated YouTube router (standalone dev/test server).
  *
- * server.ts is freeze-protected and intentionally NOT modified by this
- * feature. When the owner authorizes production wiring, the entire change
- * is (see docs/youtube/SETUP.md for the exact diff):
+ * Production is owned by server/youtubePreload.ts (node --import), which
+ * appends the same branch + callback alias to the apiRouter singleton;
+ * mountYoutube() refuses to run when the preload flag is set, so a double
+ * mount is impossible. Used only by server/youtubeApp.ts.
  *
- *   import { mountYoutube } from './server/youtubeMount.ts';
- *   ...
- *   mountYoutube(app); // <-- before the '/api' JSON 404 handler
- *
- * mountYoutube() only adds the /api/youtube/* namespace and self-ensures
- * the isolated youtube_* tables. It never touches Meta routes, the
+ * Adds /api/youtube/* plus the /api/oauth/youtube/callback alias and
+ * self-ensures the isolated youtube_* tables. Never touches Meta routes, the
  * scheduler, or existing middleware. Schema failures never abort boot:
  * endpoints report YOUTUBE_DB_UNAVAILABLE honestly instead.
  */
 import type { Express } from 'express';
-import { youtubeRouter } from './routes/youtubeRouter.ts';
+import { createRateLimiter } from './middleware/rateLimit.ts';
 import { ensureYoutubeSchema } from './db/youtubeRepository.ts';
+import {
+  youtubeOAuthCallbackHandler,
+  youtubeRouter,
+} from './routes/youtubeRouter.ts';
+
+const standaloneAliasLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+  keyPrefix: 'youtube-oauth',
+});
 
 export function mountYoutube(app: Express): void {
   if ((globalThis as Record<string, unknown>).__CM_YOUTUBE_PRELOADED__) {
@@ -26,6 +33,11 @@ export function mountYoutube(app: Express): void {
     return;
   }
   app.use('/api/youtube', youtubeRouter);
+  app.get(
+    '/api/oauth/youtube/callback',
+    standaloneAliasLimiter,
+    youtubeOAuthCallbackHandler
+  );
   ensureYoutubeSchema().catch((err: unknown) => {
     console.warn(
       '[YouTube] schema self-ensure failed; endpoints will report YOUTUBE_DB_UNAVAILABLE:',

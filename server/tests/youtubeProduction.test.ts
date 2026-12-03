@@ -19,45 +19,64 @@ import assert from 'node:assert/strict';
 import '../youtubePreload.ts';
 import { createExpressApp } from '../../server.ts';
 import { apiRouter } from '../routes/apiRouter.ts';
+import { youtubeRouter } from '../routes/youtubeRouter.ts';
 
 interface LayerInfo {
   index: number;
   kind: 'route' | 'middleware';
   path: string;
+  isYoutubeBranch: boolean;
 }
 
 function inspectStack(): LayerInfo[] {
-  const stack = (apiRouter as unknown as { stack: Array<{ route?: { path?: unknown; methods?: unknown } }> }).stack;
+  const stack = (
+    apiRouter as unknown as {
+      stack: Array<{
+        route?: { path?: unknown; methods?: unknown };
+        handle?: unknown;
+      }>;
+    }
+  ).stack;
   return stack.map((layer, index) => {
+    const isYoutubeBranch = layer?.handle === (youtubeRouter as unknown);
     if (layer?.route?.path) {
       const p = layer.route.path;
       return {
         index,
         kind: 'route' as const,
         path: Array.isArray(p) ? p.join(',') : String(p),
+        isYoutubeBranch,
       };
     }
-    return { index, kind: 'middleware' as const, path: '(middleware)' };
+    return { index, kind: 'middleware' as const, path: '(middleware)', isYoutubeBranch };
   });
 }
 
 async function runYoutubeProductionTests(): Promise<void> {
-  // F1: exactly one /youtube branch, appended last, nothing shadowed.
+  // F1: branch + callback alias appended last, in order, nothing shadowed.
   {
     const layers = inspectStack();
-    const youtubeMounts = layers.filter(
-      (l) => l.kind === 'middleware' && l.index === layers.length - 1
+    assert.ok(layers.length >= 48, `expected >=48 layers, got ${layers.length}`);
+    // The preload appends are the LAST TWO layers: branch, then alias route.
+    // Every pre-existing layer keeps exact order and precedence.
+    const branchIdx = layers.findIndex((l) => l.isYoutubeBranch);
+    const aliasIdx = layers.findIndex(
+      (l) => l.kind === 'route' && l.path === '/oauth/youtube/callback'
     );
-    assert.equal(youtubeMounts.length, 1);
-    assert.ok(layers.length >= 47, `expected >=47 layers, got ${layers.length}`);
-    // The preload must be the LAST layer: every pre-existing layer keeps precedence.
-    const last = layers[layers.length - 1];
-    assert.equal(last.kind, 'middleware');
-    // Spot-check Meta routes still registered ahead of the branch.
+    assert.equal(layers.filter((l) => l.isYoutubeBranch).length, 1);
+    assert.equal(
+      layers.filter((l) => l.kind === 'route' && l.path === '/oauth/youtube/callback').length,
+      1
+    );
+    assert.equal(branchIdx, layers.length - 2);
+    assert.equal(aliasIdx, layers.length - 1);
+    // Spot-check Meta routes still registered ahead of the appends.
     const paths = layers.filter((l) => l.kind === 'route').map((l) => l.path);
     for (const expected of ['/health', '/ready', '/drafts', '/auth/csrf', '/auth/login']) {
       assert.ok(paths.includes(expected), `Meta route ${expected} still registered`);
     }
+    // The Meta callback neighbor is untouched and still first of the pair.
+    assert.ok(paths.includes('/oauth/meta/callback,/oauth/meta/callback/'));
     // No pre-existing route could be shadowed (none under /youtube).
     assert.ok(!paths.some((p) => p === '/youtube' || p.startsWith('/youtube/')));
     // Double-preload guard flag is set for mountYoutube().
@@ -65,7 +84,7 @@ async function runYoutubeProductionTests(): Promise<void> {
       (globalThis as Record<string, unknown>).__CM_YOUTUBE_PRELOADED__,
       true
     );
-    console.log(`✓ F1 passed: single /youtube branch appended last (${layers.length} layers)`);
+    console.log(`✓ F1 passed: branch + alias appended last (${layers.length} layers)`);
   }
 
   // F2: production factory serves YouTube + Meta identically.
@@ -154,6 +173,45 @@ async function runYoutubeProductionTests(): Promise<void> {
       // Standalone guard router is expressive, not the factory one.
       assert.notEqual(data.errorCode, 'YOUTUBE_ROUTE_NOT_FOUND');
       console.log('✓ F6 passed: factory 404 intact (correct mount position)');
+    }
+
+    // Exact production callback path (regression: was API_ROUTE_NOT_FOUND).
+    // Never sends OAuth codes, state values, tokens, or secrets.
+    {
+      const denied = await fetch(
+        `${base}/api/oauth/youtube/callback?error=access_denied`,
+        { headers: { Accept: 'application/json' } }
+      );
+      assert.equal(denied.status, 400);
+      const data = (await denied.json()) as { errorCode?: string };
+      assert.equal(data.errorCode, 'YOUTUBE_OAUTH_DENIED');
+      assert.ok(
+        !/access_token|refresh_token|client_secret|TOKEN_ENCRYPTION|ya29\./i.test(
+          JSON.stringify(data)
+        )
+      );
+      const page = await fetch(`${base}/api/oauth/youtube/callback?error=access_denied`);
+      assert.equal(page.status, 400);
+      assert.ok((page.headers.get('content-type') || '').includes('text/html'));
+      const html = await page.text();
+      assert.ok(html.includes('YOUTUBE_OAUTH_RESULT'));
+      assert.ok(html.includes('#/youtube-shorts?youtube=error'));
+      assert.ok(!/ya29\.|refresh_token|client_secret/i.test(html));
+      // Canonical path still served by the same handler.
+      const canon = await fetch(
+        `${base}/api/youtube/auth/callback?error=access_denied`,
+        { headers: { Accept: 'application/json' } }
+      );
+      assert.equal(canon.status, 400);
+      const canonData = (await canon.json()) as { errorCode?: string };
+      assert.equal(canonData.errorCode, 'YOUTUBE_OAUTH_DENIED');
+      // Meta callback neighbor responds with its own handler (not 404, not ours).
+      const meta = await fetch(`${base}/api/oauth/meta/callback?error=access_denied`);
+      assert.equal(meta.status, 400);
+      const metaHtml = await meta.text();
+      assert.ok(metaHtml.includes('META_OAUTH_RESULT'));
+      assert.ok(!metaHtml.includes('YOUTUBE_OAUTH_RESULT'));
+      console.log('✓ F7 passed: exact callback path registered, no leaks, Meta intact');
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -26,8 +26,12 @@
  * - Plain erasable TypeScript (Node type-stripping compatible, no tsx needed).
  */
 import { apiRouter } from './routes/apiRouter.ts';
+import { createRateLimiter } from './middleware/rateLimit.ts';
 import { ensureYoutubeSchema } from './db/youtubeRepository.ts';
-import { youtubeRouter } from './routes/youtubeRouter.ts';
+import {
+  youtubeOAuthCallbackHandler,
+  youtubeRouter,
+} from './routes/youtubeRouter.ts';
 
 function fail(message: string): never {
   throw new Error(`[YouTube preload] ${message}`);
@@ -51,12 +55,25 @@ for (const layer of stack as Array<{ route?: { path?: unknown } }>) {
     if (typeof p === 'string' && (p === '/youtube' || p.startsWith('/youtube/'))) {
       fail(`apiRouter already defines route ${p}; refusing a second YouTube branch.`);
     }
+    if (p === '/oauth/youtube/callback') {
+      fail(`apiRouter already defines route ${p}; refusing a second YouTube callback.`);
+    }
   }
 }
 
 // 3. Append the isolated branch (existing layers keep exact order/precedence).
 const layersBefore = stack.length;
 apiRouter.use('/youtube', youtubeRouter);
+
+// 3b. Register the Meta-style callback alias at its exact expected path
+// (/api/oauth/youtube/callback). Same handler as /api/youtube/auth/callback;
+// same limiter budget (buckets are keyed by prefix, shared process-wide).
+const aliasLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+  keyPrefix: 'youtube-oauth',
+});
+apiRouter.get('/oauth/youtube/callback', aliasLimiter, youtubeOAuthCallbackHandler);
 
 // 4. Cross-guard so a manual mountYoutube() later refuses a double mount.
 (globalThis as Record<string, unknown>).__CM_YOUTUBE_PRELOADED__ = true;
@@ -70,5 +87,5 @@ ensureYoutubeSchema().catch((err: unknown) => {
 });
 
 console.log(
-  `[YouTube preload] mounted /api/youtube branch (apiRouter layers ${layersBefore} -> ${stack.length})`
+  `[YouTube preload] mounted /api/youtube branch + /api/oauth/youtube/callback alias (apiRouter layers ${layersBefore} -> ${stack.length})`
 );
