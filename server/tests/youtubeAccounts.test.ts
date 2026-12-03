@@ -171,6 +171,63 @@ async function runYoutubeAccountTests(): Promise<void> {
     console.log('✓ A6 passed: unreadable ciphertext handling');
   }
 
+  // A7: server-credential rejection (401 invalid_client) never marks the
+  // stored authorization expired — the user's grant is valid; the server
+  // cannot authenticate. Surfaced error must not say "reconnect".
+  {
+    const db = createFakeYoutubeDb();
+    const account = await seedAccount(db, {
+      accessToken: 'stale', refreshToken: 'refresh-still-valid',
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const fetchImpl = createMockFetch(() =>
+      jsonResponse({ error: 'invalid_client', error_description: 'Unauthorized' }, 401)
+    );
+    await assert.rejects(
+      resolveYoutubeAccountAccess('ws-test', account.id, { db, fetchImpl }),
+      (err: unknown) => {
+        assert.ok(err instanceof YoutubeError && err.code === 'YOUTUBE_OAUTH_CLIENT_INVALID');
+        assert.ok(!/reconnect your channel/i.test(err.message));
+        assert.ok(!/refresh-still-valid/i.test(JSON.stringify(err)));
+        return true;
+      }
+    );
+    const stored = await getYoutubeAccountById('ws-test', account.id, db);
+    assert.equal(stored!.connection_status, 'connected');
+    assert.equal(stored!.last_error, null);
+    assert.equal(decryptTokenAtRest(stored!.encrypted_refresh_token), 'refresh-still-valid');
+    console.log('✓ A7 passed: invalid_client never marks authorization expired');
+  }
+
+  // A8: transient Google 5xx during refresh never marks expired and leaves
+  // stored tokens untouched (next attempt self-heals).
+  {
+    const db = createFakeYoutubeDb();
+    const account = await seedAccount(db, {
+      accessToken: 'stale', refreshToken: 'refresh-still-valid',
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const fetchImpl = createMockFetch(() =>
+      jsonResponse(
+        { error: { code: 503, message: 'Backend hiccup', errors: [{ reason: 'backendError' }] } },
+        503
+      )
+    );
+    await assert.rejects(
+      resolveYoutubeAccountAccess('ws-test', account.id, { db, fetchImpl }),
+      (err: unknown) => {
+        assert.ok(err instanceof YoutubeError && err.retriable === true);
+        return true;
+      }
+    );
+    const stored = await getYoutubeAccountById('ws-test', account.id, db);
+    assert.equal(stored!.connection_status, 'connected');
+    assert.equal(stored!.last_error, null);
+    assert.equal(decryptTokenAtRest(stored!.encrypted_access_token), 'stale');
+    assert.equal(decryptTokenAtRest(stored!.encrypted_refresh_token), 'refresh-still-valid');
+    console.log('✓ A8 passed: transient refresh failure never marks expired');
+  }
+
   console.log('\n✅ ALL YOUTUBE ACCOUNT TESTS PASSED!\n');
 }
 

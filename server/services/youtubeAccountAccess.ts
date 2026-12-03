@@ -32,8 +32,10 @@ export interface YoutubeAccountAccess {
 /**
  * Resolve a usable access token for a workspace-owned YouTube account.
  * Throws YoutubeError (YOUTUBE_ACCOUNT_NOT_FOUND / YOUTUBE_AUTH_INVALID /
- * YOUTUBE_TOKEN_UNREADABLE / YOUTUBE_NOT_CONFIGURED). On permanent auth
- * failure the account row is marked so the UI can prompt reconnect.
+ * YOUTUBE_TOKEN_UNREADABLE / YOUTUBE_NOT_CONFIGURED /
+ * YOUTUBE_OAUTH_CLIENT_INVALID / transient service errors). Only a dead user
+ * grant marks the account row expired so the UI can prompt reconnect;
+ * server-credential failures and transient errors never do.
  */
 export async function resolveYoutubeAccountAccess(
   workspaceId: string,
@@ -101,7 +103,15 @@ export async function resolveYoutubeAccountAccess(
       accessToken: refreshed.accessToken,
     };
   } catch (err) {
-    if (err instanceof YoutubeError && !err.retriable) {
+    // Only a dead user grant marks the row expired. Server-side credential
+    // failures (YOUTUBE_OAUTH_CLIENT_INVALID — Google rejected OUR client id /
+    // secret, not the user's grant) and transient errors never do: the stored
+    // authorization is still valid and self-heals once the server recovers.
+    if (
+      err instanceof YoutubeError &&
+      !err.retriable &&
+      err.code !== 'YOUTUBE_OAUTH_CLIENT_INVALID'
+    ) {
       await markYoutubeAccountStatus(
         workspaceId,
         account.id,

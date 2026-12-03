@@ -190,6 +190,18 @@ export async function toYoutubeError(
   const { code, message, reason } = await readGoogleErrorBody(res);
   const safeMessage = message.slice(0, 300);
 
+  // Server-side credential failure (wrong YOUTUBE_CLIENT_ID / secret on this
+  // server — Google answers the token endpoint with HTTP 401 invalid_client).
+  // This is NEVER a user-side "reconnect your channel" situation: reconnecting
+  // re-runs the same exchange with the same rejected credentials and loops
+  // forever. Distinct code + operator-actionable message (names only, no values).
+  if (reason === 'invalid_client') {
+    return new YoutubeError(
+      'YOUTUBE_OAUTH_CLIENT_INVALID',
+      'The YouTube integration is misconfigured on this server (Google rejected the OAuth client credentials). Reconnecting cannot fix this — check the YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET server configuration.',
+      { status: 503, retriable: false, detail: safeMessage }
+    );
+  }
   if (code === 401 || reason === 'authError' || reason === 'invalidCredentials') {
     return new YoutubeError(
       'YOUTUBE_AUTH_INVALID',
@@ -248,10 +260,12 @@ async function postTokenForm(
   });
   if (!res.ok) {
     const err = await toYoutubeError(res, 'YOUTUBE_TOKEN_EXCHANGE_FAILED');
-    // Normalize token-endpoint failures to auth errors (never retry blindly).
+    // Normalize token-endpoint failures to auth errors (never retry blindly),
+    // but preserve retriability: a transient Google 5xx must stay retriable
+    // so callers do NOT mark a still-valid authorization as expired.
     throw new YoutubeError(err.code, err.message, {
       status: err.status,
-      retriable: false,
+      retriable: err.retriable,
       detail: err.detail,
     });
   }
