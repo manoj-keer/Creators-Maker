@@ -220,79 +220,22 @@ function toPublicAccount(row: {
   };
 }
 
-export function createYoutubeRouter(deps?: YoutubeRouterDeps): Router {
-  const router = express.Router();
-  const fetchImpl = deps?.fetchImpl || defaultFetch;
-  const db = deps?.db;
+/**
+ * Shared YouTube OAuth callback handler factory.
+ *
+ * One implementation serves BOTH callback paths: the router-local
+ * `/auth/callback` (effective `/api/youtube/auth/callback`) and the
+ * Meta-style alias `/oauth/youtube/callback` registered by the production
+ * preload (and the standalone dev server). Dependency-injectable so tests
+ * keep using mocked fetch + fake DB.
+ */
+export function createYoutubeOAuthCallbackHandler(
+  deps?: YoutubeRouterDeps
+): (req: Request, res: Response) => Promise<Response> {
+  const callbackFetch = deps?.fetchImpl || defaultFetch;
+  const callbackDb = deps?.db;
+  return async (req: Request, res: Response) => {
 
-  const youtubeOAuthLimiter = createRateLimiter({
-    windowMs: 60 * 1000,
-    maxRequests: 25,
-    keyPrefix: 'youtube-oauth',
-  });
-  const youtubeApiLimiter = createRateLimiter({
-    windowMs: 60 * 1000,
-    maxRequests: 60,
-    keyPrefix: 'youtube-api',
-  });
-  const youtubeChunkLimiter = createRateLimiter({
-    windowMs: 60 * 1000,
-    maxRequests: 120,
-    keyPrefix: 'youtube-chunk',
-  });
-
-  // -------------------------------------------------------------------------
-  // Status + OAuth
-  // -------------------------------------------------------------------------
-
-  router.get('/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const { getYoutubeEnv } = await import('../config/youtubeEnv.ts');
-      const env = getYoutubeEnv();
-      let accountsConnected = 0;
-      let dbOk = true;
-      try {
-        const accounts = await listYoutubeAccounts(req.workspace!.id, db);
-        accountsConnected = accounts.length;
-      } catch (err) {
-        if (isDbUnavailableError(err)) {
-          dbOk = false;
-        } else {
-          throw err;
-        }
-      }
-      return res.json({
-        success: true,
-        configured: env.configured,
-        missing: env.missing,
-        dbOk,
-        accountsConnected,
-        chunkSizeBytes: SHORTS_CHUNK_SIZE_BYTES,
-        categories: YOUTUBE_CATEGORIES,
-      });
-    } catch (err) {
-      return sendYoutubeError(res, err);
-    }
-  });
-
-  router.get(
-    '/auth/url',
-    requireAuth,
-    youtubeOAuthLimiter,
-    async (req: AuthenticatedRequest, res: Response) => {
-      try {
-        const { url } = buildYoutubeAuthorizationUrl(req.workspace!.id);
-        return res.json({ success: true, url });
-      } catch (err) {
-        return sendYoutubeError(res, err);
-      }
-    }
-  );
-
-  // OAuth callback: public (workspace comes from encrypted state). Mirrors
-  // the Meta popup convention: JSON for API clients, postMessage HTML page
-  // for browser popups, hash-route fallback redirect otherwise.
-  router.get('/auth/callback', youtubeOAuthLimiter, async (req: Request, res: Response) => {
     const outcome: {
       success: boolean;
       channelId?: string;
@@ -317,8 +260,8 @@ export function createYoutubeRouter(deps?: YoutubeRouterDeps): Router {
           });
         }
         const parsed = parseYoutubeOAuthState(state);
-        const tokens = await exchangeYoutubeCode(code, fetchImpl);
-        const channel = await fetchOwnYoutubeChannel(tokens.accessToken, fetchImpl);
+        const tokens = await exchangeYoutubeCode(code, callbackFetch);
+        const channel = await fetchOwnYoutubeChannel(tokens.accessToken, callbackFetch);
         await upsertYoutubeAccount(
           {
             workspaceId: parsed.w,
@@ -332,7 +275,7 @@ export function createYoutubeRouter(deps?: YoutubeRouterDeps): Router {
             tokenExpiresAt: tokens.expiresAt,
             scopes: tokens.scopes,
           },
-          db
+          callbackDb
         );
         outcome.success = true;
         outcome.channelId = channel.channelId;
@@ -413,7 +356,88 @@ export function createYoutubeRouter(deps?: YoutubeRouterDeps): Router {
     </script>
   </body>
 </html>`);
+  };
+}
+
+/**
+ * Default live-fetch/live-pool callback instance for the preload +
+ * standalone aliases. No DB/HTTP at import (pool + fetch resolve per call).
+ */
+export const youtubeOAuthCallbackHandler = createYoutubeOAuthCallbackHandler();
+
+export function createYoutubeRouter(deps?: YoutubeRouterDeps): Router {
+  const router = express.Router();
+  const fetchImpl = deps?.fetchImpl || defaultFetch;
+  const db = deps?.db;
+
+  const youtubeOAuthLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 25,
+    keyPrefix: 'youtube-oauth',
   });
+  const youtubeApiLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 60,
+    keyPrefix: 'youtube-api',
+  });
+  const youtubeChunkLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 120,
+    keyPrefix: 'youtube-chunk',
+  });
+
+  // -------------------------------------------------------------------------
+  // Status + OAuth
+  // -------------------------------------------------------------------------
+
+  router.get('/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { getYoutubeEnv } = await import('../config/youtubeEnv.ts');
+      const env = getYoutubeEnv();
+      let accountsConnected = 0;
+      let dbOk = true;
+      try {
+        const accounts = await listYoutubeAccounts(req.workspace!.id, db);
+        accountsConnected = accounts.length;
+      } catch (err) {
+        if (isDbUnavailableError(err)) {
+          dbOk = false;
+        } else {
+          throw err;
+        }
+      }
+      return res.json({
+        success: true,
+        configured: env.configured,
+        missing: env.missing,
+        dbOk,
+        accountsConnected,
+        chunkSizeBytes: SHORTS_CHUNK_SIZE_BYTES,
+        categories: YOUTUBE_CATEGORIES,
+      });
+    } catch (err) {
+      return sendYoutubeError(res, err);
+    }
+  });
+
+  router.get(
+    '/auth/url',
+    requireAuth,
+    youtubeOAuthLimiter,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const { url } = buildYoutubeAuthorizationUrl(req.workspace!.id);
+        return res.json({ success: true, url });
+      } catch (err) {
+        return sendYoutubeError(res, err);
+      }
+    }
+  );
+
+  // OAuth callback: public (workspace comes from encrypted state). Mirrors
+  // the Meta popup convention: JSON for API clients, postMessage HTML page
+  // for browser popups, hash-route fallback redirect otherwise.
+  router.get('/auth/callback', youtubeOAuthLimiter, createYoutubeOAuthCallbackHandler({ fetchImpl, db }));
 
   // -------------------------------------------------------------------------
   // Accounts
