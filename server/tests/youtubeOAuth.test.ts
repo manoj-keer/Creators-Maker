@@ -217,6 +217,59 @@ async function runYoutubeOAuthTests(): Promise<void> {
     console.log('✓ O9 passed: expiry, credentials, revocation');
   }
 
+  // O10: token-endpoint 401 invalid_client (bad server credentials) is a
+  // server-config error — never user-actionable "reconnect your channel".
+  {
+    setYoutubeEnv();
+    const invalidClient = await toYoutubeError(
+      jsonResponse({ error: 'invalid_client', error_description: 'Unauthorized' }, 401),
+      'YOUTUBE_TOKEN_EXCHANGE_FAILED'
+    );
+    assert.equal(invalidClient.code, 'YOUTUBE_OAUTH_CLIENT_INVALID');
+    assert.notEqual(invalidClient.code, 'YOUTUBE_AUTH_INVALID');
+    assert.ok(!/reconnect your channel/i.test(invalidClient.message));
+    assert.ok(/misconfigured|server configuration/i.test(invalidClient.message));
+    assert.equal(invalidClient.status, 503);
+    assert.equal(invalidClient.retriable, false);
+    // End to end through the refresh call: same code, no credential material.
+    const fetchImpl = createMockFetch(() =>
+      jsonResponse({ error: 'invalid_client', error_description: 'Unauthorized' }, 401)
+    );
+    await assert.rejects(refreshYoutubeAccessToken('refresh-probe', fetchImpl), (err: unknown) => {
+      assert.ok(err instanceof YoutubeError && err.code === 'YOUTUBE_OAUTH_CLIENT_INVALID');
+      assert.ok(!/refresh-probe|test-client-secret/i.test(JSON.stringify(err)));
+      return true;
+    });
+    console.log('✓ O10 passed: invalid_client is a server-config error');
+  }
+
+  // O11: transient Google 5xx on the token endpoint stays retriable (so
+  // callers never mark a still-valid authorization as expired).
+  {
+    setYoutubeEnv();
+    const fetchImpl = createMockFetch(() =>
+      jsonResponse(
+        { error: { code: 503, message: 'Backend hiccup', errors: [{ reason: 'backendError' }] } },
+        503
+      )
+    );
+    await assert.rejects(refreshYoutubeAccessToken('refresh-probe', fetchImpl), (err: unknown) => {
+      assert.ok(err instanceof YoutubeError);
+      assert.equal(err.retriable, true);
+      assert.notEqual(err.code, 'YOUTUBE_AUTH_INVALID');
+      return true;
+    });
+    // Permanent grant death still fails closed (reconnect IS the remedy).
+    const deadGrant = createMockFetch(() =>
+      jsonResponse({ error: 'invalid_grant', error_description: 'revoked' }, 400)
+    );
+    await assert.rejects(refreshYoutubeAccessToken('refresh-dead', deadGrant), (err: unknown) => {
+      assert.ok(err instanceof YoutubeError && err.retriable === false);
+      return true;
+    });
+    console.log('✓ O11 passed: transient 5xx stays retriable, dead grants fail closed');
+  }
+
   console.log('\n✅ ALL YOUTUBE OAUTH TESTS PASSED!\n');
 }
 
