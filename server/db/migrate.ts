@@ -52,7 +52,7 @@ export async function runDatabaseMigrations(options?: {
     await client.query('COMMIT');
     return {
       applied: true,
-      version: '2026_01_initial_production_schema',
+      version:  '2026_01_initial_production_schema',
       mode: 'postgresql',
     };
   } catch (err) {
