@@ -7,6 +7,7 @@ import {
   FileText,
   History,
   Share2,
+  Youtube,
   Settings,
   Clapperboard,
   Bell,
@@ -14,14 +15,14 @@ import {
   LogOut,
 } from 'lucide-react';
 import {
-  NavSection,
   StudioUserDTO,
   WorkspaceSettings,
 } from '../types/workspace';
+import type { AppSection } from '../types/youtube';
 
 interface SidebarProps {
-  activeSection: NavSection;
-  onSelectSection: (section: NavSection) => void;
+  activeSection: AppSection;
+  onSelectSection: (section: AppSection) => void;
   draftCount: number;
   scheduledCount?: number;
   mediaCount?: number;
@@ -36,7 +37,7 @@ interface SidebarProps {
 }
 
 interface NavItemConfig {
-  id: NavSection;
+  id: AppSection;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   count?: number;
@@ -103,12 +104,13 @@ const SidebarInner: React.FC<SidebarProps> = ({
       label: 'Connect',
       items: [
         { id: 'connected-platforms', label: 'Connected Platforms', icon: Share2 },
+        { id: 'youtube-shorts', label: 'YouTube Shorts', icon: Youtube },
         { id: 'settings', label: 'Settings', icon: Settings },
       ],
     },
   ];
 
-  const handleNavClick = (section: NavSection) => {
+  const handleNavClick = (section: AppSection) => {
     onSelectSection(section);
     onCloseMobile();
   };

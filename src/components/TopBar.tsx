@@ -1,15 +1,15 @@
 import React, { memo } from 'react';
 import { Menu, Plus, History } from 'lucide-react';
-import { NavSection } from '../types/workspace';
+import type { AppSection } from '../types/youtube';
 
 interface TopBarProps {
-  activeSection: NavSection;
-  onSelectSection: (section: NavSection) => void;
+  activeSection: AppSection;
+  onSelectSection: (section: AppSection) => void;
   onOpenMobileMenu: () => void;
   workspaceName: string;
 }
 
-const SECTION_META: Record<NavSection, { label: string; hint: string }> = {
+const SECTION_META: Record<AppSection, { label: string; hint: string }> = {
   dashboard: { label: 'Dashboard', hint: 'Workspace overview & insights' },
   'create-post': { label: 'Create Post', hint: 'Compose, preview & publish' },
   'content-calendar': { label: 'Content Calendar', hint: 'Plan & reschedule' },
@@ -17,10 +17,11 @@ const SECTION_META: Record<NavSection, { label: string; hint: string }> = {
   'caption-templates': { label: 'Caption Templates', hint: 'Reusable copy' },
   'upload-history': { label: 'Upload History', hint: 'Queue & delivery logs' },
   'connected-platforms': { label: 'Connected Platforms', hint: 'Accounts & health' },
+  'youtube-shorts': { label: 'YouTube Shorts', hint: 'Shorts uploads & analytics' },
   settings: { label: 'Settings', hint: 'Workspace preferences' },
 };
 
-const QUICK_LINKS: Array<{ id: NavSection; label: string }> = [
+const QUICK_LINKS: Array<{ id: AppSection; label: string }> = [
   { id: 'dashboard', label: 'Overview' },
   { id: 'create-post', label: 'Studio Editor' },
   { id: 'content-calendar', label: 'Calendar' },

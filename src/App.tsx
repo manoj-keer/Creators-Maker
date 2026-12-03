@@ -40,7 +40,7 @@ const UploadHistoryView = lazy(() =>
     default: m.UploadHistoryView,
   }))
 );
-const SECTION_LABELS: Record<NavSection, string> = {
+const SECTION_LABELS: Record<AppSection, string> = {
   dashboard: 'Dashboard',
   'create-post': 'Create Post',
   'content-calendar': 'Content Calendar',
@@ -49,6 +49,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   'upload-history': 'Upload History',
   'connected-platforms': 'Connected Platforms',
   settings: 'Settings',
+  'youtube-shorts': 'YouTube Shorts',
 };
 
 const ConnectedPlatformsView = lazy(() =>
@@ -61,6 +62,11 @@ const SettingsView = lazy(() =>
     default: m.SettingsView,
   }))
 );
+const YoutubeShortsView = lazy(() =>
+  import('./components/YoutubeShortsView').then((m) => ({
+    default: m.YoutubeShortsView,
+  }))
+);
 import {
   ActivityItem,
   AutosaveStatus,
@@ -70,7 +76,6 @@ import {
   MediaFileMetadata,
   MediaLibraryItemDTO,
   MetaOAuthConfigInfo,
-  NavSection,
   PlatformId,
   PublishingJobDTO,
   StorageStatusInfo,
@@ -79,6 +84,7 @@ import {
   WorkspaceNotificationDTO,
   WorkspaceSettings,
 } from './types/workspace';
+import type { AppSection } from './types/youtube';
 
 const ACTIVE_DRAFT_STORAGE_KEY = 'cm_studio_active_draft_id';
 
@@ -124,7 +130,7 @@ function computeDraftSignature(params: {
 }
 
 export default function App() {
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<AppSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationModalOpen, setNotificationModalOpen] = useState(false);
 
@@ -1502,6 +1508,8 @@ export default function App() {
                 onAuthChanged={loadWorkspaceFromBackend}
               />
             )}
+
+            {activeSection === 'youtube-shorts' && <YoutubeShortsView />}
           </Suspense>
           </ErrorBoundary>
         </main>

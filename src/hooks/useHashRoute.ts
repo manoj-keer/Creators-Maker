@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import type { NavSection } from '../types/workspace';
+import type { AppSection } from '../types/youtube';
 
-const SECTION_ORDER: NavSection[] = [
+const SECTION_ORDER: AppSection[] = [
   'dashboard',
   'create-post',
   'content-calendar',
@@ -10,12 +10,13 @@ const SECTION_ORDER: NavSection[] = [
   'upload-history',
   'connected-platforms',
   'settings',
+  'youtube-shorts',
 ];
 
-function parseHash(): NavSection | null {
+function parseHash(): AppSection | null {
   if (typeof window === 'undefined') return null;
   const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0].trim();
-  return (SECTION_ORDER as string[]).includes(raw) ? (raw as NavSection) : null;
+  return (SECTION_ORDER as string[]).includes(raw) ? (raw as AppSection) : null;
 }
 
 function readHash(): string {
@@ -34,8 +35,8 @@ function readHash(): string {
  * `activeSection` state into the URL so views become deep-linkable.
  */
 export function useHashRoute(
-  activeSection: NavSection,
-  onSectionChange: (section: NavSection) => void
+  activeSection: AppSection,
+  onSectionChange: (section: AppSection) => void
 ): void {
   // Mount: adopt hash if valid, else publish current section without
   // pushing history.
