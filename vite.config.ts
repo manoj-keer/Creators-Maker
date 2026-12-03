@@ -39,6 +39,28 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Dev-only: accept localhost + sandboxed preview hosts (browser previews).
+      allowedHosts: ['localhost', '127.0.0.1', '.e2b.app'],
+      // Dev-only API proxy so the browser uses same-origin /api/* URLs.
+      // '/api/youtube*' routes to the standalone YouTube dev server
+      // (npm run dev:youtube, port 3002) and MUST precede '/api' so the
+      // namespace matches first; everything else goes to the main API
+      // (port 3000). No production impact: Render/Vercel serve /api from
+      // the Express app directly.
+      proxy: {
+        '/api/youtube': {
+          target: 'http://localhost:3002',
+          changeOrigin: true,
+        },
+        '/api/youtube-health': {
+          target: 'http://localhost:3002',
+          changeOrigin: true,
+        },
+        '/api': {
+          target: 'http://localhost:3000',
+          changeOrigin: true,
+        },
+      },
     },
   };
 });
