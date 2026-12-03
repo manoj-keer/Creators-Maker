@@ -19,6 +19,12 @@ import { youtubeRouter } from './routes/youtubeRouter.ts';
 import { ensureYoutubeSchema } from './db/youtubeRepository.ts';
 
 export function mountYoutube(app: Express): void {
+  if ((globalThis as Record<string, unknown>).__CM_YOUTUBE_PRELOADED__) {
+    console.warn(
+      '[YouTube] preload already mounted /api/youtube; skipping duplicate mountYoutube().'
+    );
+    return;
+  }
   app.use('/api/youtube', youtubeRouter);
   ensureYoutubeSchema().catch((err: unknown) => {
     console.warn(

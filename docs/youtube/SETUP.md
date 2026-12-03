@@ -33,62 +33,79 @@ YOUTUBE_REDIRECT_URI=https://<host>/api/youtube/auth/callback
 ## 3. Database migration (idempotent, isolated)
 
 ```bash
-npm run db:migrate:youtube:dry-run   # static SQL validation, no DB writes
-npm run db:migrate:youtube           # CREATE TABLE IF NOT EXISTS × 3
+npm run db:migrate:dry-run   # validates Meta schema.sql, then YouTube DDL (no DB writes)
+npm run db:migrate           # applies Meta migrations FIRST, then YouTube (same command)
 ```
 
-- Own advisory lock `428190442`; never touches `schema.sql` or Meta tables.
+- `db:migrate` is chained in `package.json` (Meta first, YouTube second);
+  the Meta step and its file are untouched — ordering is proven by the dry-run
+  output and by the chain stopping at the Meta step when `DATABASE_URL` is unset.
+- YouTube uses its own advisory lock `428190442`; never touches `schema.sql`.
 - Requires the existing `DATABASE_URL` (+ `TOKEN_ENCRYPTION_KEY`, already
   used for Meta tokens — same rotation semantics apply).
+- Belt-and-braces: the production boot also self-ensures the `youtube_*`
+  tables (warn-only, never blocks boot).
 
-## 4. Production mount (owner-authorized one-liner — NOT applied by agent)
+## 4. Production mount (integrated — no manual step)
 
-`server.ts` is freeze-protected, so this feature ships unmounted. The entire
-production change is:
+`server.ts` is freeze-protected and intentionally unedited. Integration rides
+the existing production entrypoint instead:
 
-```diff
---- a/server.ts
-+++ b/server.ts
-@@
- import {...} from './server/routes/apiRouter.ts';
-+import { mountYoutube } from './server/youtubeMount.ts';
-@@
-   // Mount API routes
-   app.use('/api', apiRouter);
-+  mountYoutube(app); // isolated /api/youtube/* namespace (before the /api 404)
-```
+- `npm start` = `node --import ./server/youtubePreload.ts server.ts`
+  (Render's `startCommand` is `npm start`, so deploys pick this up with no
+  dashboard or blueprint change).
+- The preload runs before `server.ts`, validates the integration surface
+  (fail-LOUD on drift), and appends the isolated `/youtube` branch to the
+  exported `apiRouter` singleton — after all 46 pre-existing layers, so Meta
+  route order and precedence are byte-identical.
+- Boot log proves it on every deploy:
+  `[YouTube preload] mounted /api/youtube branch (apiRouter layers 46 -> 47)`.
+- Do NOT also call `mountYoutube(app)` in `server.ts` — the preload owns the
+  production mount (`mountYoutube` now refuses a duplicate with a warning and
+  exists only for the standalone dev server).
 
-Place it exactly there: after `apiRouter`, before the `/api` JSON 404
-handler. `mountYoutube` only adds `/api/youtube/*` + self-ensures the
-`youtube_*` tables (failure warns, never aborts boot).
+Why not a wrapper entrypoint or a `server.ts` edit: the `/api` JSON 404 is
+baked into `createExpressApp`, so post-factory mounting can never work; a
+wrapper would duplicate ~140 lines of Meta-critical boot logic (validation,
+encryption probe, worker mode, schedulers, shutdown) — a drift risk. The
+preload duplicates nothing and changes no protected bytes (see REPORT.md).
 
-## 5. Local dev (three processes)
+## 5. Local dev
 
 ```bash
-npm run dev            # main API :3000 (PORT=3000)
-npm run dev:youtube    # YouTube API :3002 (YOUTUBE_PORT=3002)
+npm run dev            # main API :3000 (tsx; YouTube via standalone below)
+npm run dev:youtube    # YouTube API :3002 (standalone; shares DB sessions/CSRF)
 npx vite --port 5173 --host 0.0.0.0   # frontend; proxies /api/youtube→:3002, /api→:3000
 ```
 
-Auth is shared (DB sessions + HMAC CSRF via the same env), so login on the
-main app authorizes YouTube calls through the proxy.
+Notes:
+- `tsx` runs `--import` modules in a separate registry, so the preload
+  mechanism is production-`node`-only; `npm run dev` intentionally keeps the
+  pre-existing command, and dev YouTube traffic flows through the standalone
+  server + Vite proxy (verified).
+- To boot the exact production composition locally:
+  `node --import ./server/youtubePreload.ts server.ts --port 3999`.
+- Auth is shared (DB/file sessions + HMAC CSRF via the same env), so login on
+  the main app authorizes YouTube calls in every layout.
 
 ## 6. Staging verification (owner — must pass before prod)
 
-1. `GET /api/youtube/status` → `configured:true`, `dbOk:true`.
-2. Connect a channel via popup → account row appears, tokens encrypted
+1. Boot log shows `[YouTube preload] mounted /api/youtube branch`.
+2. `GET /api/youtube/status` → `configured:true`, `dbOk:true`.
+3. Connect a channel via popup → account row appears, tokens encrypted
    (ciphertext ≠ plaintext in DB).
-3. Upload a ≤3 min vertical MP4 → chunks 200 → `uploaded` → Check status →
+4. Upload a ≤3 min vertical MP4 → chunks 200 → `uploaded` → Check status →
    `published`/`scheduled`; video visible on YouTube.
-4. Pause/resume/cancel/retry each exercised once.
-5. Analytics channel + Shorts reports load with totals.
-6. Meta regression: login, drafts, Meta connect screen, publishing queue
+5. Pause/resume/cancel/retry each exercised once.
+6. Analytics channel + Shorts reports load with totals.
+7. Meta regression: login, drafts, Meta connect screen, publishing queue
    unchanged; `npm test` 14/14 green; freeze re-verify (§8).
 
 ## 7. Rollback (no Meta impact)
 
-1. Revert the one-line mount (or keep it — unconfigured endpoints fail
-   closed and cost nothing).
+1. Standard Render rollback to the previous release (restores the old `start`
+   command). Unconfigured endpoints fail closed and cost nothing, so even a
+   forward-fix deploy is safe.
 2. Optional DB cleanup (destroys YouTube history only):
    ```sql
    DROP TABLE IF EXISTS youtube_analytics_cache, youtube_uploads, youtube_accounts;

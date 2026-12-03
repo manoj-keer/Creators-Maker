@@ -24,10 +24,10 @@ new files only; production wiring is a documented one-line owner mount
 | Uploads | `server/services/youtubeUploadService.ts` (resumable protocol) |
 | Analytics | `server/services/youtubeAnalyticsService.ts` (cached reports) |
 | Routes | `server/routes/youtubeRouter.ts` (factory-injectable for tests) |
-| Mount | `server/youtubeMount.ts`, `server/youtubeApp.ts` (standalone dev/test server) |
+| Mount | `server/youtubePreload.ts` (production `--import` integration), `server/youtubeMount.ts`, `server/youtubeApp.ts` (standalone dev/test server) |
 | Shared spec | `shared/youtubeShorts.ts` (validation used by server + client) |
 | Frontend | `src/types/youtube.ts`, `src/utils/youtubeUploadClient.ts`, `src/components/YoutubeShortsView.tsx`, `ShortsComposer.tsx`, `YoutubeUploadsPanel.tsx`, `YoutubeAnalyticsPanel.tsx` |
-| Tests | `server/tests/youtube{Shorts,OAuth,UploadProtocol,Accounts,Analytics,Repository,Router}.test.ts` + `youtubeTestUtils.ts` |
+| Tests | `server/tests/youtube{Shorts,OAuth,UploadProtocol,Accounts,Analytics,Repository,Router,Production}.test.ts` + `youtubeTestUtils.ts` |
 | Shell wiring (additive) | `src/App.tsx`, `src/components/Sidebar.tsx`, `TopBar.tsx`, `src/hooks/useHashRoute.ts`, `vite.config.ts` (dev proxy), `package.json` (scripts) |
 
 ## Docs
