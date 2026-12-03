@@ -168,6 +168,28 @@ async function runUnifiedContentModelTests(): Promise<void> {
     console.log('✓ U8 passed: tag/hashtag separation + privacy guard');
   }
 
+  // U9: runtime field allowlists reject cross-shape/junk fields (defense for
+  // untyped callers; TS overloads prevent this at compile time).
+  {
+    const c = fresh();
+    assert.throws(() =>
+      editPlatformField(c, 'youtube', 'caption' as 'title', 'junk')
+    );
+    assert.throws(() =>
+      editPlatformField(c, 'instagram', 'title' as 'caption', 'junk')
+    );
+    assert.throws(() =>
+      copyMasterToPlatform(c, 'youtube', ['caption' as 'title'])
+    );
+    assert.throws(() =>
+      copyMasterToPlatform(c, 'facebook', ['privacyStatus' as 'caption'])
+    );
+    // Failed calls leave the input object untouched (clone-before-write).
+    assert.equal((c.youtube as unknown as Record<string, unknown>).caption, undefined);
+    assert.equal((c.instagram as unknown as Record<string, unknown>).title, undefined);
+    console.log('✓ U9 passed: runtime field allowlists');
+  }
+
   console.log('\n✅ ALL UNIFIED CONTENT MODEL TESTS PASSED!\n');
 }
 

@@ -210,6 +210,9 @@ export function editPlatformField(
 ): UnifiedGroupContent {
   const next = cloneGroup(content);
   if (platform === 'youtube') {
+    if (!YOUTUBE_FIELDS.includes(field as YoutubeContentField)) {
+      throw new Error(`Unsupported field for youtube: ${String(field)}`);
+    }
     const yt = next.youtube;
     if (field === 'tags') {
       yt.tags = [...(value as string[])];
@@ -223,6 +226,9 @@ export function editPlatformField(
     }
     yt.overriddenFields = markOverridden(yt.overriddenFields, field as YoutubeContentField);
     return next;
+  }
+  if (!META_FIELDS.includes(field as MetaContentField)) {
+    throw new Error(`Unsupported field for ${platform}: ${String(field)}`);
   }
   const meta = next[platform];
   meta[field as MetaContentField] = value as string;
@@ -274,6 +280,8 @@ function deriveField(
         return UNIFIED_DEFAULT_YOUTUBE_PRIVACY;
       case 'firstComment':
         return master.firstComment;
+      default:
+        throw new Error(`Unsupported field for youtube: ${String(field)}`);
     }
   }
   switch (field) {
@@ -281,8 +289,9 @@ function deriveField(
       return deriveMetaCaption(master);
     case 'firstComment':
       return deriveMetaComment(master);
+    default:
+      throw new Error(`Unsupported field for ${platform}: ${String(field)}`);
   }
-  throw new Error(`Unsupported field for ${platform}: ${String(field)}`);
 }
 
 function deriveMetaComment(master: UnifiedMasterContent): string {
