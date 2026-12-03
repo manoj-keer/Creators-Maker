@@ -16,6 +16,7 @@ import express, {
   type Request,
   type Response,
 } from 'express';
+import { mountUnified } from './unifiedMount.ts';
 import { mountYoutube } from './youtubeMount.ts';
 
 export function createYoutubeApp(): express.Express {
@@ -31,6 +32,7 @@ export function createYoutubeApp(): express.Express {
   });
 
   mountYoutube(app);
+  mountUnified(app);
 
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({

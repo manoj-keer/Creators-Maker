@@ -20,12 +20,14 @@ import '../youtubePreload.ts';
 import { createExpressApp } from '../../server.ts';
 import { apiRouter } from '../routes/apiRouter.ts';
 import { youtubeRouter } from '../routes/youtubeRouter.ts';
+import { unifiedRouter } from '../routes/unifiedRouter.ts';
 
 interface LayerInfo {
   index: number;
   kind: 'route' | 'middleware';
   path: string;
   isYoutubeBranch: boolean;
+  isUnifiedBranch: boolean;
 }
 
 function inspectStack(): LayerInfo[] {
@@ -39,6 +41,7 @@ function inspectStack(): LayerInfo[] {
   ).stack;
   return stack.map((layer, index) => {
     const isYoutubeBranch = layer?.handle === (youtubeRouter as unknown);
+    const isUnifiedBranch = layer?.handle === (unifiedRouter as unknown);
     if (layer?.route?.path) {
       const p = layer.route.path;
       return {
@@ -46,30 +49,35 @@ function inspectStack(): LayerInfo[] {
         kind: 'route' as const,
         path: Array.isArray(p) ? p.join(',') : String(p),
         isYoutubeBranch,
+        isUnifiedBranch,
       };
     }
-    return { index, kind: 'middleware' as const, path: '(middleware)', isYoutubeBranch };
+    return { index, kind: 'middleware' as const, path: '(middleware)', isYoutubeBranch, isUnifiedBranch };
   });
 }
 
 async function runYoutubeProductionTests(): Promise<void> {
-  // F1: branch + callback alias appended last, in order, nothing shadowed.
+  // F1: branches + callback alias appended last, in order, nothing shadowed.
   {
     const layers = inspectStack();
-    assert.ok(layers.length >= 48, `expected >=48 layers, got ${layers.length}`);
-    // The preload appends are the LAST TWO layers: branch, then alias route.
-    // Every pre-existing layer keeps exact order and precedence.
+    assert.ok(layers.length >= 49, `expected >=49 layers, got ${layers.length}`);
+    // The preload appends are the LAST THREE layers: YouTube branch, alias
+    // route, then the Unified branch. Every pre-existing layer keeps exact
+    // order and precedence.
     const branchIdx = layers.findIndex((l) => l.isYoutubeBranch);
     const aliasIdx = layers.findIndex(
       (l) => l.kind === 'route' && l.path === '/oauth/youtube/callback'
     );
+    const unifiedIdx = layers.findIndex((l) => l.isUnifiedBranch);
     assert.equal(layers.filter((l) => l.isYoutubeBranch).length, 1);
     assert.equal(
       layers.filter((l) => l.kind === 'route' && l.path === '/oauth/youtube/callback').length,
       1
     );
-    assert.equal(branchIdx, layers.length - 2);
-    assert.equal(aliasIdx, layers.length - 1);
+    assert.equal(layers.filter((l) => l.isUnifiedBranch).length, 1);
+    assert.equal(branchIdx, layers.length - 3);
+    assert.equal(aliasIdx, layers.length - 2);
+    assert.equal(unifiedIdx, layers.length - 1);
     // Spot-check Meta routes still registered ahead of the appends.
     const paths = layers.filter((l) => l.kind === 'route').map((l) => l.path);
     for (const expected of ['/health', '/ready', '/drafts', '/auth/csrf', '/auth/login']) {
@@ -79,12 +87,16 @@ async function runYoutubeProductionTests(): Promise<void> {
     assert.ok(paths.includes('/oauth/meta/callback,/oauth/meta/callback/'));
     // No pre-existing route could be shadowed (none under /youtube).
     assert.ok(!paths.some((p) => p === '/youtube' || p.startsWith('/youtube/')));
-    // Double-preload guard flag is set for mountYoutube().
+    // Double-preload guard flags are set for mountYoutube()/mountUnified().
     assert.equal(
       (globalThis as Record<string, unknown>).__CM_YOUTUBE_PRELOADED__,
       true
     );
-    console.log(`✓ F1 passed: branch + alias appended last (${layers.length} layers)`);
+    assert.equal(
+      (globalThis as Record<string, unknown>).__CM_UNIFIED_PRELOADED__,
+      true
+    );
+    console.log(`✓ F1 passed: branches + alias appended last (${layers.length} layers)`);
   }
 
   // F2: production factory serves YouTube + Meta identically.
@@ -122,6 +134,17 @@ async function runYoutubeProductionTests(): Promise<void> {
       const bareBody = (await bare.json()) as { errorCode?: string };
       assert.equal(bareBody.errorCode, 'CSRF_TOKEN_MISSING');
       console.log('✓ F3 passed: namespace routing + CSRF-first parity');
+    }
+
+    // Unified namespace: same factory gates (auth-first GET, CSRF-first POST).
+    {
+      const status = await fetch(`${base}/api/unified/status`);
+      assert.equal(status.status, 401);
+      const bare = await fetch(`${base}/api/unified`, { method: 'POST' });
+      assert.equal(bare.status, 403);
+      const bareBody = (await bare.json()) as { errorCode?: string };
+      assert.equal(bareBody.errorCode, 'CSRF_TOKEN_MISSING');
+      console.log('✓ F3b passed: unified branch behind factory gates');
     }
 
     // CORS/Origin gate applies to YouTube paths through the factory.

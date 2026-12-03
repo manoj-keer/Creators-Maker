@@ -97,3 +97,57 @@ CASCADE).
   deviation from expected results.
 - Do NOT point staging-tested SQL at production; production apply happens
   only via the reviewed deploy runbook.
+
+---
+
+# Phase 3 addendum — orchestration + routes (staging, mocked transports)
+
+All Phase 3 suites run with stubbed platform transports; staging proves
+wiring only, never live Meta/Google behavior.
+
+## P3-0. Preconditions
+
+- Branch deployed with Phase 3 commit; `npm test`, `tsc`, `vite build`
+  green; Meta freeze 13/13 OK.
+- Staging session cookie + CSRF token for an authed workspace `ws-a`;
+  a second workspace `ws-b` for isolation probes.
+
+## P3-1. Branch is live behind factory gates (no session)
+
+- `GET /api/unified/status` → 401 (auth-first).
+- `POST /api/unified` with no CSRF/session → 403 `CSRF_TOKEN_MISSING`
+  (CSRF-first on mutating methods, Meta parity).
+- `GET /api/unified/a/b/c` (authed) → 404 `UNIFIED_ROUTE_NOT_FOUND`.
+
+## P3-2. Validate → create → history → detail (authed, ws-a)
+
+- `POST /api/unified/validate` with a real `mediaStorageId` from the
+  ws-a library → 200 `{ valid, issues }`, and `unified_publish_groups`
+  count unchanged (read-only).
+- `POST /api/unified` (immediate, IG-only to avoid YT quota) →
+  201; `GET /api/unified/<id>` shows the leg; `GET /api/unified`
+  lists it. Expected: leg reaches Meta; group rolls up honestly.
+- As `ws-b`: `GET /api/unified` omits the group and
+  `GET /api/unified/<id>` → 404 (IDOR prevention).
+
+## P3-3. Idempotent replay
+
+- Repeat the create with the same `Idempotency-Key` header →
+  200 `{ deduped: true }`, same group id, no second Meta submission
+  (compare `meta_draft_id` / Meta-side post count).
+- Same key with a changed title → 409 `UNIFIED_CONFLICTING_KEY`.
+
+## P3-4. Retry / sidecars / cancel boundaries
+
+- Retry a fully-published group → 409 `UNIFIED_NOTHING_RETRYABLE`.
+- Cancel a published group → 409 `UNIFIED_NOTHING_CANCELLABLE`.
+- Create a scheduled group → legs `scheduled`, no immediate publish;
+  cancel it → `cancelled`. (YouTube scheduled legs intentionally wait
+  for the Phase 4 worker — verify `youtube_upload_id IS NULL`.)
+
+## P3-5. Cleanup + sign-off
+
+- Cancel/delete probe groups; confirm Meta test posts removed if the
+  staging Meta app points at a test Page.
+- Record operator, date, and any deviation. Live-publish behavior
+  remains staging-gated; mocked suites prove orchestration only.

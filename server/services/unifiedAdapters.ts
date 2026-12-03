@@ -148,6 +148,12 @@ export interface PublishMetaLegInput {
   /** YYYY-MM-DD + HH:mm in the workspace timezone (Meta draft convention). */
   scheduledDate: string;
   scheduledTime: string;
+  /**
+   * Retry path: resubmit this existing Meta draft instead of creating one.
+   * Safe against duplicates — submitPublishingRequest skips already-published
+   * platforms and refuses while a job is still active.
+   */
+  reuseDraftId?: string;
 }
 
 export interface MetaAdapterDeps {
@@ -168,18 +174,21 @@ export async function publishMetaLeg(
   try {
     // One draft per leg: the Meta draft model holds a single caption, so a
     // dedicated draft preserves independent IG/FB captions without touching
-    // protected Meta code.
-    const draft = await deps.upsertDraft(input.workspaceId, {
-      title: input.title,
-      internalNotes: 'Created by Unified Publisher.',
-      caption: input.caption,
-      firstComment: input.firstComment,
-      platforms: [input.platform],
-      publishMode: input.publishMode,
-      scheduledDate: input.scheduledDate,
-      scheduledTime: input.scheduledTime,
-      mediaMeta: { ...input.media },
-    });
+    // protected Meta code. Retries resubmit the SAME draft (submit skips
+    // published platforms and refuses active ones — no duplicates).
+    const draft = input.reuseDraftId
+      ? { id: input.reuseDraftId }
+      : await deps.upsertDraft(input.workspaceId, {
+          title: input.title,
+          internalNotes: 'Created by Unified Publisher.',
+          caption: input.caption,
+          firstComment: input.firstComment,
+          platforms: [input.platform],
+          publishMode: input.publishMode,
+          scheduledDate: input.scheduledDate,
+          scheduledTime: input.scheduledTime,
+          mediaMeta: { ...input.media },
+        });
     const submitted = await deps.submitPublishingRequest({
       workspaceId: input.workspaceId,
       draftId: draft.id,

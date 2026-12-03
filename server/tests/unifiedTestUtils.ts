@@ -89,9 +89,22 @@ function matchWhere(row: Row, text: string, params: unknown[]): boolean {
   const condPart = wherePart.split(' ORDER BY ')[0].split(' LIMIT ')[0].split(' RETURNING ')[0];
   const conds = condPart.split(' AND ').map((s) => s.trim()).filter(Boolean);
   for (const cond of conds) {
-    const m = /^([a-z_]+)\s*=\s*\$(\d+)$/.exec(cond);
-    if (!m) throw new Error(`FakeUnifiedDb: unsupported WHERE: ${cond}`);
-    if (row[m[1]] !== params[Number(m[2]) - 1]) return false;
+    const param = /^([a-z_]+)\s*=\s*\$(\d+)$/.exec(cond);
+    if (param) {
+      if (row[param[1]] !== params[Number(param[2]) - 1]) return false;
+      continue;
+    }
+    const literal = /^([a-z_]+)\s*=\s*'(.*)'$/.exec(cond);
+    if (literal) {
+      if (row[literal[1]] !== literal[2]) return false;
+      continue;
+    }
+    const boolean = /^([a-z_]+)\s*=\s*(TRUE|FALSE)$/.exec(cond);
+    if (boolean) {
+      if ((row[boolean[1]] === true) !== (boolean[2] === 'TRUE')) return false;
+      continue;
+    }
+    throw new Error(`FakeUnifiedDb: unsupported WHERE: ${cond}`);
   }
   return true;
 }
@@ -264,6 +277,18 @@ export function createFakeUnifiedDb(): FakeUnifiedDb {
       };
       state.legs.set(id as string, row);
       return { rows: [{ ...row }], rowCount: 1 };
+    }
+
+    if (t === 'SELECT * FROM unified_publish_legs WHERE workspace_id = $1 AND group_id = ANY($2) ORDER BY group_id, platform') {
+      const [workspaceId, groupIds] = params as [string, string[]];
+      const rows = [...state.legs.values()]
+        .filter((r) => r.workspace_id === workspaceId && (groupIds as string[]).includes(r.group_id as string))
+        .sort(
+          (a, b) =>
+            String(a.group_id).localeCompare(String(b.group_id)) ||
+            String(a.platform).localeCompare(String(b.platform))
+        );
+      return { rows: rows.map((r) => ({ ...r })), rowCount: rows.length };
     }
 
     if (t.startsWith('SELECT * FROM unified_publish_legs')) {

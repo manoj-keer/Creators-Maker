@@ -1029,6 +1029,93 @@ export async function createUnifiedLegs(
   return { legs: all.rows.map((r) => mapLeg(r)), createdIds };
 }
 
+/**
+ * Atomically claim a failed, retry-eligible leg for retry. The guarded status
+ * transition (failed -> processing) makes concurrent claimants safe: losers
+ * get null. Mirrors publishing_jobs claim semantics (clears the previous
+ * error, bumps the attempt count with an absolute value — race-safe because
+ * of the status guard).
+ */
+export async function claimFailedLegForRetry(
+  workspaceId: string,
+  legId: string,
+  client?: UnifiedDbClient
+): Promise<UnifiedLegRecord | null> {
+  requireWorkspaceId(workspaceId);
+  const c = clientOrPool(client);
+  const current = await queryMapped(
+    c,
+    'SELECT * FROM unified_publish_legs WHERE workspace_id = $1 AND id = $2 LIMIT 1',
+    [workspaceId, legId]
+  );
+  const row = current.rows[0] as Record<string, unknown> | undefined;
+  if (!row || row.status !== 'failed' || row.retry_eligible === false) return null;
+  const res = await queryMapped(
+    c,
+    `UPDATE unified_publish_legs
+     SET status = 'processing', locked_at = NOW(), attempt_count = $3,
+         error_code = NULL, error_message = NULL, updated_at = NOW()
+     WHERE workspace_id = $1 AND id = $2 AND status = 'failed' AND retry_eligible = TRUE
+     RETURNING *`,
+    [workspaceId, legId, Number(row.attempt_count || 0) + 1]
+  );
+  const claimed = res.rows[0] as Record<string, unknown> | undefined;
+  return claimed ? mapLeg(claimed) : null;
+}
+
+/**
+ * Atomically claim a stale processing leg for recovery. Uses
+ * compare-and-swap on attempt_count (the status does not change, so the
+ * status guard alone cannot distinguish winners): concurrent claimants read
+ * the same count, but only one UPDATE matches.
+ */
+export async function claimStaleProcessingLeg(
+  workspaceId: string,
+  legId: string,
+  staleBeforeIso: string,
+  client?: UnifiedDbClient
+): Promise<UnifiedLegRecord | null> {
+  requireWorkspaceId(workspaceId);
+  const c = clientOrPool(client);
+  const current = await queryMapped(
+    c,
+    'SELECT * FROM unified_publish_legs WHERE workspace_id = $1 AND id = $2 LIMIT 1',
+    [workspaceId, legId]
+  );
+  const row = current.rows[0] as Record<string, unknown> | undefined;
+  if (!row || row.status !== 'processing') return null;
+  const updatedAt = row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at || '');
+  if (!updatedAt || updatedAt >= staleBeforeIso) return null;
+  const res = await queryMapped(
+    c,
+    `UPDATE unified_publish_legs
+     SET locked_at = NOW(), attempt_count = $3, updated_at = NOW()
+     WHERE workspace_id = $1 AND id = $2 AND status = 'processing' AND attempt_count = $4
+     RETURNING *`,
+    [workspaceId, legId, Number(row.attempt_count || 0) + 1, Number(row.attempt_count || 0)]
+  );
+  const claimed = res.rows[0] as Record<string, unknown> | undefined;
+  return claimed ? mapLeg(claimed) : null;
+}
+
+/**
+ * Single-query legs fetch for history pages (avoids N+1 full-group reads).
+ */
+export async function getLegsByGroupIds(
+  workspaceId: string,
+  groupIds: string[],
+  client?: UnifiedDbClient
+): Promise<UnifiedLegRecord[]> {
+  requireWorkspaceId(workspaceId);
+  if (!Array.isArray(groupIds) || groupIds.length === 0) return [];
+  const res = await queryMapped(
+    clientOrPool(client),
+    'SELECT * FROM unified_publish_legs WHERE workspace_id = $1 AND group_id = ANY($2) ORDER BY group_id, platform',
+    [workspaceId, groupIds]
+  );
+  return res.rows.map((r) => mapLeg(r));
+}
+
 export interface UpdateLegPatch {
   status?: UnifiedLegStatus;
   scheduledFor?: string | null;

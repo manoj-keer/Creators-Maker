@@ -27,6 +27,8 @@
  */
 import { apiRouter } from './routes/apiRouter.ts';
 import { createRateLimiter } from './middleware/rateLimit.ts';
+import { runUnifiedMigrations } from './db/migrateUnified.ts';
+import { unifiedRouter } from './routes/unifiedRouter.ts';
 import { ensureYoutubeSchema } from './db/youtubeRepository.ts';
 import {
   youtubeOAuthCallbackHandler,
@@ -58,6 +60,9 @@ for (const layer of stack as Array<{ route?: { path?: unknown } }>) {
     if (p === '/oauth/youtube/callback') {
       fail(`apiRouter already defines route ${p}; refusing a second YouTube callback.`);
     }
+    if (typeof p === 'string' && (p === '/unified' || p.startsWith('/unified/'))) {
+      fail(`apiRouter already defines route ${p}; refusing a second Unified branch.`);
+    }
   }
 }
 
@@ -86,6 +91,17 @@ ensureYoutubeSchema().catch((err: unknown) => {
   );
 });
 
+// 6. Append the Unified Publisher branch (additive; same fail-loud rules).
+apiRouter.use('/unified', unifiedRouter);
+(globalThis as Record<string, unknown>).__CM_UNIFIED_PRELOADED__ = true;
+runUnifiedMigrations().catch((err: unknown) => {
+  console.warn(
+    '[Unified preload] schema self-ensure failed; endpoints will report errors honestly:',
+    err instanceof Error ? err.message : String(err)
+  );
+});
+
 console.log(
   `[YouTube preload] mounted /api/youtube branch + /api/oauth/youtube/callback alias (apiRouter layers ${layersBefore} -> ${stack.length})`
 );
+console.log('[Unified preload] mounted /api/unified branch');
