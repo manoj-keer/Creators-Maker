@@ -34,7 +34,7 @@ services:
       - key: APP_URL
         sync: false
       - key: FRONTEND_URL
-        sync: false
+        value: https://creators-maker-studio.vercel.app
       - key: ALLOWED_ORIGINS
         sync: false
       - key: DATABASE_URL
