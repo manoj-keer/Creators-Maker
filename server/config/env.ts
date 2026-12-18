@@ -78,6 +78,11 @@ function resolveAllowedOrigins(appUrl: string, frontendUrl: string): string[] {
   const candidates = [
     appUrl,
     frontendUrl,
+    // The canonical production SPA origin must remain trusted even if an
+    // optional Render allowlist variable is unset or stale.
+    ...(getEnv('NODE_ENV') === 'production'
+      ? ['https://creators-maker-studio.vercel.app']
+      : []),
     ...getEnv('ALLOWED_ORIGINS').split(','),
     ...getEnv('CORS_ALLOWED_ORIGINS').split(','),
   ];

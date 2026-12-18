@@ -119,14 +119,21 @@ export function createExpressApp() {
           req.path !== '/api/ready'
         ) {
           const durationMs = Date.now() - startedAt;
-          if (res.statusCode >= 400) {
+          if (res.statusCode >= 400 || req.method === 'OPTIONS') {
             console.warn(
               JSON.stringify({
-                level: res.statusCode >= 500 ? 'error' : 'warn',
+                level:
+                  res.statusCode >= 500
+                    ? 'error'
+                    : res.statusCode >= 400
+                      ? 'warn'
+                      : 'info',
                 event: 'api_request',
                 requestId,
                 method: req.method,
                 path: req.path,
+                origin: req.headers.origin || null,
+                preflight: req.method === 'OPTIONS',
                 status: res.statusCode,
                 durationMs,
               })
